@@ -64,6 +64,40 @@ void main() {
 
       final sigEn = formatFriendlyAadhaarKycError('UIDAI signature verification failed', isHindi: false);
       expect(sigEn.toLowerCase(), contains('could not verify the aadhaar qr signature'));
+
+      // Non-401 errors must NEVER show "Session expired"
+      final fakeExpired400En = formatFriendlyAadhaarKycError(
+        'Session expired due to certificate mismatch',
+        isHindi: false,
+        statusCode: 400,
+      );
+      expect(fakeExpired400En.toLowerCase(), isNot(contains('session expired')));
+
+      final fakeExpired400Hi = formatFriendlyAadhaarKycError(
+        'सत्र समाप्त हो गया',
+        isHindi: true,
+        statusCode: 400,
+      );
+      expect(fakeExpired400Hi, isNot(contains('सत्र समाप्त')));
+
+      // Only real 401 / SESSION_EXPIRED maps to session-expired message
+      final real401En = formatFriendlyAadhaarKycError(
+        'SESSION_EXPIRED',
+        isHindi: false,
+        statusCode: 401,
+      );
+      expect(real401En, 'Session expired. Please sign in again to continue Aadhaar verification.');
+
+      final real401Hi = formatFriendlyAadhaarKycError(
+        'SESSION_EXPIRED',
+        isHindi: true,
+        statusCode: 401,
+      );
+      expect(real401Hi, contains('साइन इन'));
+      expect(RegExp(r'[A-Za-z]{2,}').hasMatch(real401Hi), isFalse);
+
+      expect(legacyEn.toLowerCase(), contains('cannot verify this aadhaar qr'));
+      expect(legacyHi, contains('यह आधार क्यूआर सत्यापित नहीं हो सका'));
     });
 
     test('evaluatePartnerDobAge accurately checks 18+ age boundary', () {

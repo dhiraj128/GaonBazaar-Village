@@ -112,6 +112,7 @@ class _ManualKycRunnerApi extends GBApiClient {
     String? shareCode,
     String role = 'runner',
     bool consentAccepted = true,
+    bool retryOnUnauthorized = true,
   }) async {
     return ApiResponse(
       isSuccess: false,
@@ -133,6 +134,7 @@ class _ManualKycRunnerApi extends GBApiClient {
     String? selfieFileName,
     String role = 'runner',
     bool consentAccepted = true,
+    bool retryOnUnauthorized = true,
   }) async {
     capturedManualPayload = {
       'full_name': fullName,

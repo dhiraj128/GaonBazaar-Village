@@ -672,6 +672,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
       dobGender: loc.tr('kyc_dob_gender'),
       verifiedAddress: loc.tr('kyc_verified_address'),
       errLegacyQr: loc.tr('kyc_err_legacy_qr'),
+      errSessionExpired: loc.tr('kyc_err_session_expired'),
       errNoQr: loc.tr('kyc_err_no_qr'),
       errInvalidPwd: loc.tr('kyc_err_invalid_pwd'),
       errPdfPwdRequired: loc.tr('kyc_err_pdf_pwd_required'),
@@ -691,8 +692,33 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
     );
   }
 
+  void _redirectToAuthForExpiredSession() {
+    if (!mounted) return;
+    final loc = GBLocalizations.of(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(loc.tr('kyc_err_session_expired')),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const VendorAuthScreen()),
+      (r) => false,
+    );
+  }
+
+  bool _ensureActiveSession(VendorAppState state) {
+    if ((state.authToken ?? '').trim().isEmpty) {
+      _redirectToAuthForExpiredSession();
+      return false;
+    }
+    return true;
+  }
+
   Future<void> _handleScanWithCamera() async {
     final state = VendorStateProvider.of(context);
+    if (!_ensureActiveSession(state)) return;
     final loc = GBLocalizations.of(context);
     final labels = _kycLabels(context);
 
@@ -741,6 +767,8 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
   }
 
   Future<void> _handleUploadAadhaarFile() async {
+    final state = VendorStateProvider.of(context);
+    if (!_ensureActiveSession(state)) return;
     final labels = _kycLabels(context);
 
     PickedKycFile? picked;
@@ -919,6 +947,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
 
   Future<void> _handleOpenManualUpload() async {
     final state = VendorStateProvider.of(context);
+    if (!_ensureActiveSession(state)) return;
     final loc = GBLocalizations.of(context);
     final result = await Navigator.of(context).push<Map<String, dynamic>>(
       MaterialPageRoute(
@@ -972,6 +1001,13 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
               }
               return (success: true, error: null, data: data);
             }
+            if (res['sessionExpired'] == true) {
+              return (
+                success: true,
+                error: null,
+                data: <String, dynamic>{'__session_expired': true},
+              );
+            }
             return (
               success: false,
               error: (res['error'] ?? '').toString(),
@@ -982,6 +1018,10 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
       ),
     );
     if (!mounted || result == null) return;
+    if (result['__session_expired'] == true) {
+      _redirectToAuthForExpiredSession();
+      return;
+    }
     final messenger = ScaffoldMessenger.maybeOf(context);
     messenger?.showSnackBar(
       SnackBar(
@@ -1022,7 +1062,12 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
       });
       _persistDraft();
     } else {
+      if (res['sessionExpired'] == true) {
+        _redirectToAuthForExpiredSession();
+        return;
+      }
       final err = (res['error'] ?? '').toString();
+      final statusCode = res['statusCode'] is int ? res['statusCode'] as int : null;
       final low = err.toLowerCase();
       final needsPwd = low.contains('password') ||
           low.contains('protected') ||
@@ -1041,7 +1086,12 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
         _qrStatus = noQr
             ? AadhaarQrScanStatus.qrNotDetected
             : AadhaarQrScanStatus.verificationFailed;
-        _qrErrorMessage = formatFriendlyAadhaarKycError(err, isHindi: isHi, labels: labels);
+        _qrErrorMessage = formatFriendlyAadhaarKycError(
+          err,
+          isHindi: isHi,
+          labels: labels,
+          statusCode: statusCode,
+        );
       });
     }
   }

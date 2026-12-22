@@ -177,6 +177,7 @@ class _RegressionRunnerApi extends GBApiClient {
     String? shareCode,
     String role = 'runner',
     bool consentAccepted = true,
+    bool retryOnUnauthorized = true,
   }) async {
     if (onVerifyQr != null) return onVerifyQr!(qrData);
     return ApiResponse(
@@ -450,6 +451,111 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Old Aadhaar cards are not supported. Use a new e-Aadhaar.'), findsNothing);
       expect(find.byKey(const Key('vehicle_option_bicycle')), findsOneWidget);
+    }, _SilentHttpOverrides());
+  });
+
+  testWidgets('Expired access token refreshes ONCE and retries Runner KYC upload cleanly without Session expired',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_runner_locale': 'en'});
+    FlutterSecureStorage.setMockInitialValues({});
+    var verifyCalls = 0;
+    final api = _RegressionRunnerApi()
+      ..onVerifyQr = (qrData) {
+        verifyCalls += 1;
+        if (verifyCalls == 1) {
+          return ApiResponse(isSuccess: false, statusCode: 401, errorMessage: 'Invalid or expired authentication token');
+        }
+        return ApiResponse(
+          isSuccess: true,
+          statusCode: 200,
+          data: {
+            'verified': true,
+            'verified_identity_name': 'Mahesh Yadav',
+            'extracted_details': {'name': 'Mahesh Yadav', 'masked_aadhaar': 'XXXX-XXXX-7741'},
+          },
+        );
+      };
+    final state = RunnerAppState(apiClient: api, skipHostProbe: true)
+      ..currentLocale = 'en'
+      ..hasSavedLocale = true
+      ..authToken = 'expired_access'
+      ..refreshToken = 'valid_refresh'
+      ..currentUser = GBUser(id: 'u_r1', phone: '9800000003', name: 'Mahesh', role: 'runner');
+
+    final res = await state.verifyAadhaarQr(
+      fileBytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46]),
+      fileName: 'eaadhaar.pdf',
+    );
+    expect(res['success'], isTrue);
+    expect(api.refreshCalls, equals(1));
+    expect(verifyCalls, equals(2));
+    expect(state.authToken, equals('rotated_runner_access'));
+    expect(state.refreshToken, equals('rotated_runner_refresh'));
+  });
+
+  testWidgets('Transient 503 during refresh preserves runner session instead of logging out', (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_runner_locale': 'en'});
+    FlutterSecureStorage.setMockInitialValues({});
+    final api = _RegressionRunnerApi();
+    api.onVerifyQr = (_) => ApiResponse(isSuccess: false, statusCode: 401, errorMessage: 'Expired');
+    api.onRefresh = (_) => ApiResponse(isSuccess: false, statusCode: 503, errorMessage: 'Server busy');
+    final state = RunnerAppState(apiClient: api, skipHostProbe: true)
+      ..currentLocale = 'en'
+      ..hasSavedLocale = true
+      ..authToken = 'expired_access'
+      ..refreshToken = 'still_valid_refresh'
+      ..currentUser = GBUser(id: 'u_r1', phone: '9800000003', name: 'Mahesh', role: 'runner');
+
+    final res = await state.verifyAadhaarQr(qrData: '3051${List.filled(120, '8').join()}');
+    expect(res['success'], isFalse);
+    expect(res['sessionExpired'], isFalse);
+    expect(state.authToken, equals('expired_access'));
+    expect(state.currentUser, isNotNull);
+  });
+
+  testWidgets('Unrecoverable 401 clears dead session and routes Runner to real OTP login (no KYC loop)',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'gb_runner_locale': 'en',
+      'gb_r_onboarding_draft_v2_u_r1': jsonEncode({
+        'page': 2,
+        'vehicle_type': 'Bicycle',
+        'village': 'Chaturshi',
+        'district': 'Muzaffarpur',
+        'lat': 26.32,
+        'lng': 85.26,
+        'service_area_confirmed': true,
+      }),
+    });
+    FlutterSecureStorage.setMockInitialValues({});
+    final api = _RegressionRunnerApi();
+    api.onVerifyQr = (_) => ApiResponse(isSuccess: false, statusCode: 401, errorMessage: 'Expired');
+    api.onRefresh = (_) => ApiResponse(isSuccess: false, statusCode: 401, errorMessage: 'Revoked refresh');
+    final state = RunnerAppState(apiClient: api, skipHostProbe: true)
+      ..currentLocale = 'en'
+      ..hasSavedLocale = true
+      ..authToken = 'dead_access'
+      ..refreshToken = 'dead_refresh'
+      ..currentUser = GBUser(id: 'u_r1', phone: '9800000003', name: 'Mahesh', role: 'runner');
+
+    await HttpOverrides.runWithHttpOverrides(() async {
+      await tester.pumpWidget(
+        _wrapRunner(
+          state,
+          RunnerOnboardingWizard(onCaptureQrWithCamera: () async => '3051${List.filled(120, '8').join()}'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await _scrollTo(tester, find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
+      await tester.tap(find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
+      await tester.pumpAndSettle();
+
+      expect(state.authToken, isNull);
+      expect(state.refreshToken, isNull);
+      expect(state.currentUser, isNull);
+      expect(find.byType(RunnerAuthScreen), findsOneWidget);
+      expect(find.byType(RunnerOnboardingWizard), findsNothing);
     }, _SilentHttpOverrides());
   });
 }

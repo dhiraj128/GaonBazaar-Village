@@ -123,8 +123,8 @@ class GBApiClient {
       "Accept": "application/json",
       "Accept-Language": currentLanguage,
     };
-    if (_authToken != null) {
-      headers["Authorization"] = "Bearer $_authToken";
+    if (_authToken != null && _authToken!.trim().isNotEmpty) {
+      headers["Authorization"] = "Bearer ${_authToken!.trim()}";
     }
     return headers;
   }
@@ -470,7 +470,11 @@ class GBApiClient {
       final response = await _httpClient
           .post(
             Uri.parse('$baseUrl${Endpoints.refreshToken}'),
-            headers: _headers(),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'Accept-Language': currentLanguage,
+            },
             body: jsonEncode({'refresh_token': refreshToken}),
           )
           .timeout(const Duration(seconds: 20));
@@ -3580,12 +3584,14 @@ class GBApiClient {
     String? shareCode,
     String role = 'vendor',
     bool consentAccepted = true,
+    bool retryOnUnauthorized = true,
   }) async {
     try {
       final response = await _authedHttp
           .post(
             Uri.parse('$baseUrl${Endpoints.aadhaarVerifyQr}'),
             headers: _headers(),
+            retryOnUnauthorized: retryOnUnauthorized,
             body: jsonEncode({
               if (qrData != null && qrData.isNotEmpty) 'qr_data': qrData,
               if (fileBase64 != null && fileBase64.isNotEmpty) 'file_base64': fileBase64,
@@ -3638,6 +3644,7 @@ class GBApiClient {
     String? selfieFileName,
     String role = 'vendor',
     bool consentAccepted = true,
+    bool retryOnUnauthorized = true,
   }) async {
     try {
       final cleanDob = (dob ?? '').trim();
@@ -3645,6 +3652,7 @@ class GBApiClient {
           .post(
             Uri.parse('$baseUrl${Endpoints.aadhaarManualSubmit}'),
             headers: _headers(),
+            retryOnUnauthorized: retryOnUnauthorized,
             body: jsonEncode({
               'full_name': fullName.trim(),
               if (cleanDob.isNotEmpty) 'dob': cleanDob,
@@ -4233,14 +4241,28 @@ class _RefreshAwareHttpProxy {
   Future<http.Response> _run(
     Future<http.Response> Function(Map<String, String> headers) send, {
     Map<String, String>? headers,
+    bool retryOnUnauthorized = true,
   }) =>
-      _owner._authedRequest(send, baseHeaders: headers);
+      _owner._authedRequest(
+        send,
+        baseHeaders: headers,
+        retryOnUnauthorized: retryOnUnauthorized,
+      );
 
   Future<http.Response> get(Uri url, {Map<String, String>? headers}) =>
       _run((h) => _owner._httpClient.get(url, headers: h), headers: headers);
 
-  Future<http.Response> post(Uri url, {Map<String, String>? headers, Object? body}) =>
-      _run((h) => _owner._httpClient.post(url, headers: h, body: body), headers: headers);
+  Future<http.Response> post(
+    Uri url, {
+    Map<String, String>? headers,
+    Object? body,
+    bool retryOnUnauthorized = true,
+  }) =>
+      _run(
+        (h) => _owner._httpClient.post(url, headers: h, body: body),
+        headers: headers,
+        retryOnUnauthorized: retryOnUnauthorized,
+      );
 
   Future<http.Response> put(Uri url, {Map<String, String>? headers, Object? body}) =>
       _run((h) => _owner._httpClient.put(url, headers: h, body: body), headers: headers);

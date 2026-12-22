@@ -133,6 +133,7 @@ class _OnboardingMockRunnerApi extends GBApiClient {
     String? shareCode,
     String role = 'runner',
     bool consentAccepted = true,
+    bool retryOnUnauthorized = true,
   }) async {
     capturedQrData = qrData;
     return ApiResponse(

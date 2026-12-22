@@ -74,6 +74,7 @@ class _OnboardingMockVendorApi extends GBApiClient {
     String? shareCode,
     String role = 'vendor',
     bool consentAccepted = true,
+    bool retryOnUnauthorized = true,
   }) async {
     capturedQrData = qrData;
     capturedPdfPassword = pdfPassword;

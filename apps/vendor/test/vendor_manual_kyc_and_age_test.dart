@@ -52,6 +52,7 @@ class _ManualKycVendorApi extends GBApiClient {
     String? shareCode,
     String role = 'vendor',
     bool consentAccepted = true,
+    bool retryOnUnauthorized = true,
   }) async {
     return ApiResponse(
       isSuccess: false,
@@ -73,6 +74,7 @@ class _ManualKycVendorApi extends GBApiClient {
     String? selfieFileName,
     String role = 'vendor',
     bool consentAccepted = true,
+    bool retryOnUnauthorized = true,
   }) async {
     capturedManualPayload = {
       'full_name': fullName,

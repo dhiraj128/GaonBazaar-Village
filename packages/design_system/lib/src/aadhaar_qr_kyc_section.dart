@@ -169,6 +169,7 @@ class AadhaarKycLabels {
   final String dobGender;
   final String verifiedAddress;
   final String errLegacyQr;
+  final String errSessionExpired;
   final String errNoQr;
   final String errInvalidPwd;
   final String errPdfPwdRequired;
@@ -233,6 +234,7 @@ class AadhaarKycLabels {
     required this.dobGender,
     required this.verifiedAddress,
     required this.errLegacyQr,
+    this.errSessionExpired = 'Session expired. Please sign in again to continue Aadhaar verification.',
     required this.errNoQr,
     required this.errInvalidPwd,
     required this.errPdfPwdRequired,
@@ -302,7 +304,8 @@ class AadhaarKycLabels {
     dobGender: 'DOB / Gender',
     verifiedAddress: 'Verified Address',
     errLegacyQr:
-        'This old Aadhaar card QR is not supported. Please use Option 3 to download a new e-Aadhaar, or Option 4 to upload Aadhaar manually.',
+        'Cannot verify this Aadhaar QR. Old Aadhaar cards are not supported — download a new e-Aadhaar (Option 3) or upload manually (Option 4).',
+    errSessionExpired: 'Session expired. Please sign in again to continue Aadhaar verification.',
     errNoQr:
         'No valid QR code found. Try Option 3 to download a new e-Aadhaar, or Option 4 to upload Aadhaar manually.',
     errInvalidPwd:
@@ -372,7 +375,9 @@ class AadhaarKycLabels {
     dobGender: 'जन्म तिथि / लिंग',
     verifiedAddress: 'सत्यापित पता',
     errLegacyQr:
-        'यह पुराना आधार कार्ड क्यूआर मान्य नहीं है। कृपया विकल्प 3 से नया ई-आधार डाउनलोड करें या विकल्प 4 से मैन्युअल अपलोड करें।',
+        'यह आधार क्यूआर सत्यापित नहीं हो सका। पुराना आधार कार्ड मान्य नहीं है — नया ई-आधार डाउनलोड करें (विकल्प 3) या मैन्युअल अपलोड करें (विकल्प 4)।',
+    errSessionExpired:
+        'आपका सत्र समाप्त हो गया है। आधार सत्यापन जारी रखने के लिए कृपया फिर से साइन इन करें।',
     errNoQr:
         'कोई मान्य क्यूआर कोड नहीं मिला। कृपया विकल्प 3 से नया ई-आधार डाउनलोड करें या विकल्प 4 से मैन्युअल अपलोड करें।',
     errInvalidPwd:
@@ -410,15 +415,20 @@ bool _containsLatinWord(String value) {
 
 /// Maps technical Aadhaar QR / PDF / Offline XML / manual KYC errors into single-language user guidance.
 /// Never surfaces raw English backend strings when `isHindi` is true.
+/// Never returns "Session expired" for any non-401 error.
 String formatFriendlyAadhaarKycError(
   String rawError, {
   required bool isHindi,
   AadhaarKycLabels? labels,
+  int? statusCode,
 }) {
   final l = labels ?? AadhaarKycLabels.forLanguage(isHindi: isHindi);
   final trimmed = rawError.trim();
   final low = trimmed.toLowerCase();
 
+  if (statusCode == 401 || low == 'session_expired' || low.startsWith('session_expired:')) {
+    return l.errSessionExpired;
+  }
   if (low.contains('auto_verify_timeout_pending_manual') ||
       low.contains('auto_verify_error_pending_manual') ||
       low.contains('documents_uploaded_pending_review')) {
@@ -505,6 +515,8 @@ String formatFriendlyAadhaarKycError(
       low.contains('http 500') ||
       low.contains('status code 500') ||
       low.contains('internal server') ||
+      low.contains('session expired') ||
+      low.contains('सत्र समाप्त') ||
       low.contains('exception')) {
     return l.errGeneric;
   }

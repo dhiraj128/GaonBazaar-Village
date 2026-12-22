@@ -610,6 +610,7 @@ class RunnerAppState extends ChangeNotifier {
     currentUser = user;
     authToken = token;
     this.refreshToken = refreshToken;
+    _lastRefreshTerminallyRejected = false;
     runnerProfile = null;
     isApproved = false;
     isOnline = false;
@@ -906,6 +907,16 @@ class RunnerAppState extends ChangeNotifier {
     String? shareCode,
     bool consentAccepted = true,
   }) async {
+    if ((authToken ?? '').trim().isEmpty) {
+      await logout(notifyBackend: false);
+      return {
+        'success': false,
+        'error': 'SESSION_EXPIRED',
+        'sessionExpired': true,
+        'statusCode': 401,
+      };
+    }
+    apiClient.setAuthToken(authToken!.trim());
     final encodedFile = fileBytes != null ? base64Encode(fileBytes) : null;
     var res = await apiClient.verifyAadhaarQr(
       qrData: qrData,
@@ -915,6 +926,7 @@ class RunnerAppState extends ChangeNotifier {
       shareCode: shareCode,
       role: 'runner',
       consentAccepted: consentAccepted,
+      retryOnUnauthorized: false,
     );
     if (res.statusCode == 401) {
       final (refreshed, terminal) = await _tryRefreshTokens();
@@ -927,25 +939,31 @@ class RunnerAppState extends ChangeNotifier {
           shareCode: shareCode,
           role: 'runner',
           consentAccepted: consentAccepted,
+          retryOnUnauthorized: false,
         );
+        if (res.statusCode == 401) {
+          await logout(notifyBackend: false);
+          return {
+            'success': false,
+            'error': 'SESSION_EXPIRED',
+            'sessionExpired': true,
+            'statusCode': 401,
+          };
+        }
       } else if (terminal) {
         await logout(notifyBackend: false);
         return {
           'success': false,
-          'error': isHindi
-              ? 'आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।'
-              : 'Session expired. Please sign in again to continue Aadhaar verification.',
+          'error': 'SESSION_EXPIRED',
+          'sessionExpired': true,
           'statusCode': 401,
         };
-      }
-      if (res.statusCode == 401) {
-        await logout(notifyBackend: false);
+      } else {
         return {
           'success': false,
-          'error': isHindi
-              ? 'आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।'
-              : 'Session expired. Please sign in again to continue Aadhaar verification.',
-          'statusCode': 401,
+          'error': 'NETWORK_ERROR',
+          'sessionExpired': false,
+          'statusCode': 503,
         };
       }
     }
@@ -1002,6 +1020,16 @@ class RunnerAppState extends ChangeNotifier {
     String? selfieFileName,
     bool consentAccepted = true,
   }) async {
+    if ((authToken ?? '').trim().isEmpty) {
+      await logout(notifyBackend: false);
+      return {
+        'success': false,
+        'error': 'SESSION_EXPIRED',
+        'sessionExpired': true,
+        'statusCode': 401,
+      };
+    }
+    apiClient.setAuthToken(authToken!.trim());
     final frontB64 = base64Encode(frontBytes);
     final backB64 = base64Encode(backBytes);
     final selfieB64 = selfieBytes != null ? base64Encode(selfieBytes) : null;
@@ -1017,6 +1045,7 @@ class RunnerAppState extends ChangeNotifier {
       selfieFileName: selfieFileName,
       role: 'runner',
       consentAccepted: consentAccepted,
+      retryOnUnauthorized: false,
     );
     if (res.statusCode == 401) {
       final (refreshed, terminal) = await _tryRefreshTokens();
@@ -1033,25 +1062,31 @@ class RunnerAppState extends ChangeNotifier {
           selfieFileName: selfieFileName,
           role: 'runner',
           consentAccepted: consentAccepted,
+          retryOnUnauthorized: false,
         );
+        if (res.statusCode == 401) {
+          await logout(notifyBackend: false);
+          return {
+            'success': false,
+            'error': 'SESSION_EXPIRED',
+            'sessionExpired': true,
+            'statusCode': 401,
+          };
+        }
       } else if (terminal) {
         await logout(notifyBackend: false);
         return {
           'success': false,
-          'error': isHindi
-              ? 'आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।'
-              : 'Session expired. Please sign in again to continue Aadhaar submission.',
+          'error': 'SESSION_EXPIRED',
+          'sessionExpired': true,
           'statusCode': 401,
         };
-      }
-      if (res.statusCode == 401) {
-        await logout(notifyBackend: false);
+      } else {
         return {
           'success': false,
-          'error': isHindi
-              ? 'आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।'
-              : 'Session expired. Please sign in again to continue Aadhaar submission.',
-          'statusCode': 401,
+          'error': 'NETWORK_ERROR',
+          'sessionExpired': false,
+          'statusCode': 503,
         };
       }
     }

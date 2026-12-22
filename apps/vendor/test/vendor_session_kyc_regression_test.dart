@@ -118,6 +118,7 @@ class _RegressionVendorApi extends GBApiClient {
     String? shareCode,
     String role = 'vendor',
     bool consentAccepted = true,
+    bool retryOnUnauthorized = true,
   }) async {
     capturedQrData = qrData;
     if (onVerifyQr != null) return onVerifyQr!(qrData);
@@ -451,5 +452,109 @@ void main() {
     expect(find.text('Gramin Mart'), findsNothing);
     final shopField = tester.widget<TextField>(find.byKey(const Key('vendor_shop_name_field')));
     expect(shopField.controller?.text ?? '', isEmpty);
+  });
+
+  testWidgets('Expired access token refreshes ONCE and retries KYC file upload cleanly without Session expired',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_vendor_locale': 'en'});
+    FlutterSecureStorage.setMockInitialValues({});
+    var verifyCalls = 0;
+    final api = _RegressionVendorApi()
+      ..onVerifyQr = (qrData) {
+        verifyCalls += 1;
+        if (verifyCalls == 1) {
+          return ApiResponse(isSuccess: false, statusCode: 401, errorMessage: 'Invalid or expired authentication token');
+        }
+        return ApiResponse(
+          isSuccess: true,
+          statusCode: 200,
+          data: {
+            'verified': true,
+            'verified_identity_name': 'Raju Kumar',
+            'extracted_details': {'name': 'Raju Kumar', 'masked_aadhaar': 'XXXX-XXXX-8910'},
+          },
+        );
+      };
+    final state = VendorAppState(apiClient: api, skipHostProbe: true)
+      ..currentLocale = 'en'
+      ..hasSavedLocale = true
+      ..authToken = 'expired_access'
+      ..refreshToken = 'valid_refresh'
+      ..currentUser = GBUser(id: 'u_v1', phone: '9800000001', name: 'Raju', role: 'vendor');
+
+    final res = await state.verifyAadhaarQr(
+      fileBytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46]),
+      fileName: 'eaadhaar.pdf',
+    );
+    expect(res['success'], isTrue);
+    expect(api.refreshCalls, equals(1));
+    expect(verifyCalls, equals(2));
+    expect(state.authToken, equals('rotated_access_v2'));
+    expect(state.refreshToken, equals('rotated_refresh_v2'));
+  });
+
+  testWidgets('Transient 503 during refresh preserves vendor session instead of logging out', (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_vendor_locale': 'en'});
+    FlutterSecureStorage.setMockInitialValues({});
+    final api = _RegressionVendorApi();
+    api.onVerifyQr = (_) => ApiResponse(isSuccess: false, statusCode: 401, errorMessage: 'Expired');
+    api.onRefresh = (_) => ApiResponse(isSuccess: false, statusCode: 503, errorMessage: 'Server busy');
+    final state = VendorAppState(apiClient: api, skipHostProbe: true)
+      ..currentLocale = 'en'
+      ..hasSavedLocale = true
+      ..authToken = 'expired_access'
+      ..refreshToken = 'still_valid_refresh'
+      ..currentUser = GBUser(id: 'u_v1', phone: '9800000001', name: 'Raju', role: 'vendor');
+
+    final res = await state.verifyAadhaarQr(qrData: '3051${List.filled(120, '7').join()}');
+    expect(res['success'], isFalse);
+    expect(res['sessionExpired'], isFalse);
+    expect(state.authToken, equals('expired_access'));
+    expect(state.currentUser, isNotNull);
+  });
+
+  testWidgets('Unrecoverable 401 clears dead session and routes Vendor to real OTP login (no KYC loop)',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'gb_vendor_locale': 'en',
+      'gb_v_onboarding_draft_v2_u_v1': jsonEncode({
+        'page': 2,
+        'shop_name': 'Gramin Mart',
+        'village': 'Chaturshi',
+        'landmark': 'School',
+        'district': 'Muzaffarpur',
+        'lat': 26.32,
+        'lng': 85.26,
+        'location_confirmed': true,
+      }),
+    });
+    FlutterSecureStorage.setMockInitialValues({});
+    final api = _RegressionVendorApi();
+    api.onVerifyQr = (_) => ApiResponse(isSuccess: false, statusCode: 401, errorMessage: 'Expired');
+    api.onRefresh = (_) => ApiResponse(isSuccess: false, statusCode: 401, errorMessage: 'Revoked refresh');
+    final state = VendorAppState(apiClient: api, skipHostProbe: true)
+      ..currentLocale = 'en'
+      ..hasSavedLocale = true
+      ..authToken = 'dead_access'
+      ..refreshToken = 'dead_refresh'
+      ..currentUser = GBUser(id: 'u_v1', phone: '9800000001', name: 'Raju', role: 'vendor');
+
+    await tester.pumpWidget(
+      _wrapVendor(
+        state,
+        VendorOnboardingWizard(onCaptureQrWithCamera: () async => '3051${List.filled(120, '7').join()}'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _scrollTo(tester, find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
+    await tester.tap(find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
+    await tester.pumpAndSettle();
+
+    expect(state.authToken, isNull);
+    expect(state.refreshToken, isNull);
+    expect(state.currentUser, isNull);
+    expect(find.byType(VendorAuthScreen), findsOneWidget);
+    expect(find.byType(VendorOnboardingWizard), findsNothing);
   });
 }
