@@ -868,7 +868,7 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                         {lang === 'hi' ? 'गाड़ी और नंबर' : 'Vehicle Type & Registration'}
                       </span>
                       <span className="font-bold text-slate-800">
-                        {selectedDetail.user_submitted.vehicle_type} — {selectedDetail.user_submitted.vehicle_number || 'BR-06-AB-1234'}
+                        {selectedDetail.user_submitted.vehicle_type} — {selectedDetail.user_submitted.vehicle_number || 'Not Provided'}
                       </span>
                     </div>
                   )}
@@ -887,7 +887,7 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                         {lang === 'hi' ? 'ग्राम एवं पिनकोड' : 'Village & Pin'}
                       </span>
                       <span className="font-bold text-slate-800">
-                        {selectedDetail.user_submitted.village} (843128)
+                        {selectedDetail.user_submitted.village}{selectedDetail.user_submitted.pincode ? ` (${selectedDetail.user_submitted.pincode})` : ''}
                       </span>
                     </div>
                   </div>

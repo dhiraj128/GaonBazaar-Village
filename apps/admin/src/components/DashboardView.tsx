@@ -412,7 +412,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Pending KYC Approvals
             </h3>
             <p className="text-xs text-slate-600 mt-1">
-              {(overview?.pending_vendor_approvals || 0) + (overview?.pending_runner_approvals || 0)} partners waiting for Penny Drop and Aadhaar verification.
+              {(overview?.pending_vendor_approvals || 0) + (overview?.pending_runner_approvals || 0)} partners waiting ({overview?.pending_vendor_approvals || 0} Vendor • {overview?.pending_runner_approvals || 0} Runner) for manual verification.
             </p>
           </div>
           <button

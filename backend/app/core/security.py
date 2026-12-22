@@ -195,10 +195,22 @@ async def get_current_admin(
     
     # 2. JWT Bearer Token check with authoritative database validation
     if credentials:
-        if is_token_revoked(credentials.credentials):
-            raise HTTPException(status_code=401, detail="Revoked admin token")
+        if await is_token_revoked_persistent(db, credentials.credentials):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Admin session has been revoked. Please sign in again.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
         payload = decode_access_token(credentials.credentials)
-        if payload and payload.get("role") in ["admin", "super_admin", "hub_manager"]:
+        if not payload:
+            # Expired, malformed, or invalidly signed admin JWT must return 401 (not 403)
+            # so the Admin Panel immediately clears the dead token and prompts re-login.
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Admin session has expired or is invalid. Please sign in again.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        if payload.get("role") in ["admin", "super_admin", "hub_manager"]:
             user_id = payload.get("sub")
             phone = payload.get("phone")
             res = await db.execute(select(User).where((User.id == user_id) | (User.phone == phone)))

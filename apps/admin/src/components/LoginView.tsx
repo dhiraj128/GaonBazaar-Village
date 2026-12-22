@@ -10,6 +10,7 @@ interface LoginViewProps {
   onUnauthorizedRole: (role: string, phone: string) => void;
   lang: Language;
   onToggleLang: () => void;
+  sessionNotice?: string | null;
 }
 
 export function LoginView({
@@ -17,6 +18,7 @@ export function LoginView({
   onUnauthorizedRole,
   lang,
   onToggleLang,
+  sessionNotice,
 }: LoginViewProps) {
   const t = translations[lang];
   const [identifier, setIdentifier] = useState('');
@@ -99,6 +101,11 @@ export function LoginView({
 
         {/* Form Body - Single View Super Admin Login */}
         <div className="p-6 space-y-5">
+          {sessionNotice && !error && (
+            <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl text-xs font-semibold">
+              {sessionNotice}
+            </div>
+          )}
           {error && (
             <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs">
               <strong>{t.errorTitle}</strong> {error}

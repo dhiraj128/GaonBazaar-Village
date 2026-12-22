@@ -62,6 +62,7 @@ export function AdminApp() {
   const [isUnauthorized, setIsUnauthorized] = useState<boolean>(false);
   const [unauthorizedRole, setUnauthorizedRole] = useState<string>('customer');
   const [unauthorizedPhone, setUnauthorizedPhone] = useState<string>('');
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
   // Core Data States
   const [overview, setOverview] = useState<AdminOverview | null>(null);
@@ -99,10 +100,18 @@ export function AdminApp() {
       setUnauthorizedPhone(user.phone || '');
     }
 
-    const handleSessionInvalidated = () => {
+    const handleSessionInvalidated = (evt?: Event) => {
+      const reason = (evt as CustomEvent | undefined)?.detail?.reason;
       adminApi.logout();
       setIsAuthenticated(false);
       setCurrentUser(null);
+      if (reason === 'expired') {
+        setSessionNotice(
+          lang === 'hi'
+            ? 'आपका एडमिन सत्र समाप्त हो गया है। लंबित आवेदन देखने के लिए कृपया पुनः साइन इन करें।'
+            : 'Your admin session expired. Please sign in again to view pending applications.'
+        );
+      }
     };
     window.addEventListener('gb-admin-unauthorized', handleSessionInvalidated);
     return () => {
@@ -245,6 +254,7 @@ export function AdminApp() {
     setCurrentUser(user);
     setIsAuthenticated(true);
     setIsUnauthorized(false);
+    setSessionNotice(null);
   };
 
   const handleUnauthorizedRole = (role: string, phone: string) => {
@@ -453,6 +463,7 @@ export function AdminApp() {
         onUnauthorizedRole={handleUnauthorizedRole}
         lang={lang}
         onToggleLang={handleToggleLang}
+        sessionNotice={sessionNotice}
       />
     );
   }

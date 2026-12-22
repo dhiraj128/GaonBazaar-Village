@@ -57,9 +57,33 @@ const API_BASE = getApiBase();
 const TOKEN_STORAGE_KEY = 'gaonbazaar_admin_jwt_token';
 const USER_STORAGE_KEY = 'gaonbazaar_admin_user_info';
 
+function isJwtExpired(token: string | null): boolean {
+  if (!token) return true;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return true;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+    const payload = JSON.parse(atob(padded));
+    if (typeof payload?.exp === 'number') {
+      return payload.exp * 1000 <= Date.now();
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 export const getAdminToken = (): string | null => {
   try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY);
+    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (!token) return null;
+    if (isJwtExpired(token)) {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+      localStorage.removeItem(USER_STORAGE_KEY);
+      return null;
+    }
+    return token;
   } catch {
     return null;
   }
@@ -116,12 +140,6 @@ async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promi
   });
 
   if (!response.ok) {
-    if (response.status === 401) {
-      clearAdminToken();
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('gb-admin-unauthorized'));
-      }
-    }
     let errorDetail = `HTTP ${response.status} ${response.statusText}`;
     try {
       const body = await response.json();
@@ -130,6 +148,22 @@ async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promi
       }
     } catch {
       // Body not JSON
+    }
+    const lowerErr = errorDetail.toLowerCase();
+    const isStaleAdminSession =
+      response.status === 401 ||
+      (response.status === 403 &&
+        (lowerErr.includes('administrative privileges required') ||
+          lowerErr.includes('expired') ||
+          lowerErr.includes('invalid') ||
+          lowerErr.includes('revoked')));
+    if (isStaleAdminSession) {
+      clearAdminToken();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('gb-admin-unauthorized', { detail: { reason: 'expired' } })
+        );
+      }
     }
     throw new Error(errorDetail);
   }
@@ -750,16 +784,35 @@ export const adminApi = {
     onError?: (err: any) => void
   ): () => void {
     const token = getAdminToken();
-    if (!token) return () => {};
+    if (!token || isJwtExpired(token)) {
+      clearAdminToken();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('gb-admin-unauthorized', { detail: { reason: 'expired' } })
+        );
+      }
+      return () => {};
+    }
 
     const baseWsUrl = API_BASE.replace(/^http/, 'ws');
     const wsUrl = `${baseWsUrl}/ws?token=${encodeURIComponent(token)}`;
 
     let socket: WebSocket | null = null;
     let isClosedExplicitly = false;
+    let reconnectTimer: number | null = null;
     let supabaseChannel: any = null;
 
     const connect = () => {
+      if (isClosedExplicitly) return;
+      if (isJwtExpired(token)) {
+        clearAdminToken();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('gb-admin-unauthorized', { detail: { reason: 'expired' } })
+          );
+        }
+        return;
+      }
       try {
         socket = new WebSocket(wsUrl);
         socket.onmessage = (event) => {
@@ -771,10 +824,18 @@ export const adminApi = {
         socket.onerror = (err) => {
           if (onError) onError(err);
         };
-        socket.onclose = () => {
-          if (!isClosedExplicitly) {
-            setTimeout(connect, 4000); // Auto reconnect
+        socket.onclose = (event) => {
+          if (isClosedExplicitly) return;
+          if (event.code === 1008 || isJwtExpired(token)) {
+            clearAdminToken();
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('gb-admin-unauthorized', { detail: { reason: 'expired' } })
+              );
+            }
+            return;
           }
+          reconnectTimer = window.setTimeout(connect, 4000); // Auto reconnect for transient network drops only
         };
       } catch (e) {
         if (onError) onError(e);
@@ -801,6 +862,9 @@ export const adminApi = {
 
     return () => {
       isClosedExplicitly = true;
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+      }
       if (socket) {
         socket.close();
       }
