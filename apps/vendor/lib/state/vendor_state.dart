@@ -758,7 +758,7 @@ class VendorAppState extends ChangeNotifier {
 
   Future<Map<String, dynamic>> submitManualAadhaarKyc({
     required String fullName,
-    required String dob,
+    String? dob,
     String? last4Digits,
     required Uint8List frontBytes,
     String? frontFileName,
@@ -824,7 +824,7 @@ class VendorAppState extends ChangeNotifier {
     if (res.isSuccess && res.data != null) {
       final data = res.data!;
       final submittedName = (data['name'] ?? fullName).toString().trim();
-      final dobStr = (data['dob'] ?? dob).toString().trim();
+      final dobStr = (data['dob'] ?? dob ?? '').toString().trim();
       if (currentUser != null) {
         currentUser = currentUser!.copyWith(
           name: submittedName.isNotEmpty ? submittedName : currentUser!.name,

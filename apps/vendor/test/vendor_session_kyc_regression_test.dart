@@ -265,18 +265,11 @@ void main() {
     await tester.tap(find.widgetWithText(GBPrimaryButton, 'Confirm Store Location'));
     await tester.pumpAndSettle();
 
-    // Simplified copy & clean pre-failure layout
-    expect(find.text('Verify Your Identity'), findsOneWidget);
-    expect(find.text('First, scan the QR code printed on your Aadhaar card or e-Aadhaar.'), findsOneWidget);
-    expect(find.text('I consent to Aadhaar identity verification.'), findsOneWidget);
+    // Simplified collapsed Screen 1 copy & layout
+    expect(find.text('Digital KYC'), findsWidgets);
+    expect(find.text('Old Aadhaar cards are not supported. Use a new e-Aadhaar.'), findsOneWidget);
     expect(find.textContaining('Ready to Scan'), findsNothing);
-    expect(find.byKey(const Key('btn_retry_aadhaar_qr')), findsNothing);
     expect(find.byKey(const Key('btn_request_manual_kyc_review')), findsNothing);
-
-    // Accept consent & run failing scan
-    await _scrollTo(tester, find.byKey(const Key('kyc_consent_checkbox')));
-    await tester.tap(find.byKey(const Key('kyc_consent_checkbox')));
-    await tester.pumpAndSettle();
 
     await _scrollTo(tester, find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
     await tester.tap(find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
@@ -284,25 +277,25 @@ void main() {
 
     final errorFinder = find.text('Scanned a payment or website link instead of your Aadhaar Secure QR.');
     expect(errorFinder, findsOneWidget);
-    final retryFinder = find.byKey(const Key('btn_retry_aadhaar_qr'));
+    final scanFinder = find.byKey(const Key('btn_scan_aadhaar_qr_camera'));
     final uploadFinder = find.byKey(const Key('btn_upload_aadhaar_file'));
-    expect(retryFinder, findsOneWidget);
+    expect(scanFinder, findsOneWidget);
     expect(uploadFinder, findsOneWidget);
     expect(find.byKey(const Key('link_other_identity_options')), findsNothing);
     expect(find.byKey(const Key('btn_request_manual_kyc_review')), findsNothing);
     expect(find.text('Other identity verification options'), findsNothing);
     expect(find.text('Request Manual Admin Review'), findsNothing);
 
-    // Verify exact vertical order: Error Box -> Retry Scan -> Upload QR Image / PDF
+    // Verify exact vertical order: Error Box -> Option 1 Scan -> Option 2 Upload
     final errorRect = tester.getRect(errorFinder);
-    final retryRect = tester.getRect(retryFinder);
+    final scanRect = tester.getRect(scanFinder);
     final uploadRect = tester.getRect(uploadFinder);
-    expect(errorRect.bottom, lessThanOrEqualTo(retryRect.top));
-    expect(retryRect.bottom, lessThanOrEqualTo(uploadRect.top));
+    expect(errorRect.bottom, lessThanOrEqualTo(scanRect.top));
+    expect(scanRect.bottom, lessThanOrEqualTo(uploadRect.top));
 
-    // Tapping Retry Scan clears error & reopens camera scanner -> verifies
-    await _scrollTo(tester, retryFinder);
-    await tester.tap(retryFinder);
+    // Tapping Option 1 again clears error & reopens camera scanner -> verifies
+    await _scrollTo(tester, scanFinder);
+    await tester.tap(scanFinder);
     await tester.pumpAndSettle();
 
     expect(cameraAttempts, equals(2));
@@ -415,7 +408,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('vendor_landmark_field')), 'Temple Chowk');
     await tester.tap(find.widgetWithText(GBPrimaryButton, 'Confirm Store Location'));
     await tester.pumpAndSettle();
-    expect(find.text('Verify Your Identity'), findsOneWidget);
+    expect(find.text('Digital KYC'), findsWidgets);
 
     // Tear down widget tree & verify user-scoped draft saved page == 2
     await tester.pumpWidget(const SizedBox.shrink());
@@ -437,7 +430,7 @@ void main() {
 
     expect(find.byType(VendorAuthScreen), findsNothing);
     expect(find.byType(VendorOnboardingWizard), findsOneWidget);
-    expect(find.text('Verify Your Identity'), findsOneWidget);
+    expect(find.text('Digital KYC'), findsWidgets);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
@@ -454,7 +447,7 @@ void main() {
     await tester.pumpWidget(_wrapVendor(state2, const VendorOnboardingWizard()));
     await tester.pumpAndSettle();
 
-    expect(find.text('Verify Your Identity'), findsNothing);
+    expect(find.text('Old Aadhaar cards are not supported. Use a new e-Aadhaar.'), findsNothing);
     expect(find.text('Gramin Mart'), findsNothing);
     final shopField = tester.widget<TextField>(find.byKey(const Key('vendor_shop_name_field')));
     expect(shopField.controller?.text ?? '', isEmpty);

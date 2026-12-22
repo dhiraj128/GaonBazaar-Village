@@ -302,28 +302,23 @@ void main() {
       await tester.tap(find.widgetWithText(GBPrimaryButton, 'Confirm Delivery Area'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Verify Your Identity'), findsOneWidget);
+      expect(find.text('Digital KYC'), findsWidgets);
       expect(find.textContaining('Ready to Scan'), findsNothing);
-      expect(find.byKey(const Key('btn_retry_aadhaar_qr')), findsNothing);
-
-      await _scrollTo(tester, find.byKey(const Key('kyc_consent_checkbox')));
-      await tester.tap(find.byKey(const Key('kyc_consent_checkbox')));
-      await tester.pumpAndSettle();
 
       await _scrollTo(tester, find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
       await tester.tap(find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
       await tester.pumpAndSettle();
 
       final errorFinder = find.text('Scanned a payment or website link instead of your Aadhaar Secure QR.');
-      final retryFinder = find.byKey(const Key('btn_retry_aadhaar_qr'));
+      final scanFinder = find.byKey(const Key('btn_scan_aadhaar_qr_camera'));
       final uploadFinder = find.byKey(const Key('btn_upload_aadhaar_file'));
       expect(errorFinder, findsOneWidget);
-      expect(retryFinder, findsOneWidget);
-      expect(tester.getRect(errorFinder).bottom, lessThanOrEqualTo(tester.getRect(retryFinder).top));
-      expect(tester.getRect(retryFinder).bottom, lessThanOrEqualTo(tester.getRect(uploadFinder).top));
+      expect(scanFinder, findsOneWidget);
+      expect(tester.getRect(errorFinder).bottom, lessThanOrEqualTo(tester.getRect(scanFinder).top));
+      expect(tester.getRect(scanFinder).bottom, lessThanOrEqualTo(tester.getRect(uploadFinder).top));
 
-      await _scrollTo(tester, retryFinder);
-      await tester.tap(retryFinder);
+      await _scrollTo(tester, scanFinder);
+      await tester.tap(scanFinder);
       await tester.pumpAndSettle();
 
       expect(cameraAttempts, equals(2));
@@ -418,7 +413,7 @@ void main() {
       await tester.tap(find.widgetWithText(GBPrimaryButton, 'Confirm Delivery Area'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Verify Your Identity'), findsOneWidget);
+      expect(find.text('Digital KYC'), findsWidgets);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
@@ -438,7 +433,7 @@ void main() {
 
       expect(find.byType(RunnerAuthScreen), findsNothing);
       expect(find.byType(RunnerOnboardingWizard), findsOneWidget);
-      expect(find.text('Verify Your Identity'), findsOneWidget);
+      expect(find.text('Digital KYC'), findsWidgets);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
@@ -453,7 +448,7 @@ void main() {
       );
       await tester.pumpWidget(_wrapRunner(state2, const RunnerOnboardingWizard()));
       await tester.pumpAndSettle();
-      expect(find.text('Verify Your Identity'), findsNothing);
+      expect(find.text('Old Aadhaar cards are not supported. Use a new e-Aadhaar.'), findsNothing);
       expect(find.byKey(const Key('vehicle_option_bicycle')), findsOneWidget);
     }, _SilentHttpOverrides());
   });

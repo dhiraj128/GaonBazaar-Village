@@ -1,14 +1,15 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
+import 'package:localization/localization.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../theme/runner_theme.dart';
 
-/// Opens a focused live camera scanner for official UIDAI Aadhaar Secure QR codes
-/// with a square cutout guide, corner brackets, and bounded scan window.
+/// Screen 3: Fast, full-frame live camera QR scanner for Aadhaar QR codes.
+/// Detection runs across the full frame; the visual box is purely an alignment guide.
 class RunnerAadhaarQrCameraScreen extends StatefulWidget {
   final bool isHindi;
-  const RunnerAadhaarQrCameraScreen({super.key, required this.isHindi});
+  const RunnerAadhaarQrCameraScreen({super.key, this.isHindi = false});
 
   @override
   State<RunnerAadhaarQrCameraScreen> createState() => _RunnerAadhaarQrCameraScreenState();
@@ -18,8 +19,8 @@ class _RunnerAadhaarQrCameraScreenState extends State<RunnerAadhaarQrCameraScree
     with WidgetsBindingObserver {
   final MobileScannerController _controller = MobileScannerController(
     formats: const [BarcodeFormat.qrCode],
-    detectionSpeed: DetectionSpeed.normal,
-    cameraResolution: const Size(1920, 1080),
+    detectionSpeed: DetectionSpeed.unrestricted,
+    cameraResolution: const Size(1280, 720),
     autoZoom: true,
   );
   bool _handled = false;
@@ -35,11 +36,13 @@ class _RunnerAadhaarQrCameraScreenState extends State<RunnerAadhaarQrCameraScree
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!_controller.value.hasCameraPermission) return;
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
-      _controller.stop();
+    if (_handled) return;
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _controller.stop().catchError((_) {});
     } else if (state == AppLifecycleState.resumed) {
-      _controller.start();
+      _controller.start().catchError((_) {});
     }
   }
 
@@ -51,6 +54,16 @@ class _RunnerAadhaarQrCameraScreenState extends State<RunnerAadhaarQrCameraScree
     super.dispose();
   }
 
+  Future<void> _finishWithPayload(String payload) async {
+    if (_handled) return;
+    _handled = true;
+    _fallbackPopTimer?.cancel();
+    await _controller.stop().catchError((_) {});
+    if (mounted) {
+      Navigator.of(context).pop(payload);
+    }
+  }
+
   void _onDetect(BarcodeCapture capture) {
     if (_handled) return;
     final best = selectBestCameraAadhaarQr(
@@ -59,58 +72,62 @@ class _RunnerAadhaarQrCameraScreenState extends State<RunnerAadhaarQrCameraScree
     if (best == null) return;
 
     if (best.isLikelySecureQr) {
-      _fallbackPopTimer?.cancel();
-      _handled = true;
-      Navigator.of(context).pop(best.payload);
+      unawaited(_finishWithPayload(best.payload));
       return;
     }
 
+    // Brief grace window so dense Secure QR wins if visible alongside a legacy/URL QR.
     _pendingFallbackPayload = best.payload;
-    _fallbackPopTimer ??= Timer(const Duration(milliseconds: 1600), () {
+    _fallbackPopTimer ??= Timer(const Duration(milliseconds: 600), () {
       if (!mounted || _handled) return;
       final fallback = _pendingFallbackPayload;
       if (fallback != null && fallback.isNotEmpty) {
-        _handled = true;
-        Navigator.of(context).pop(fallback);
+        unawaited(_finishWithPayload(fallback));
       }
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final isHi = widget.isHindi;
+    final loc = GBLocalizations.of(context);
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: RunnerPalette.navyDeep,
         foregroundColor: Colors.white,
         title: Text(
-          isHi ? 'आधार क्यूआर स्कैन करें' : 'Scan Aadhaar QR',
+          loc.tr('kyc_scanner_title'),
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
         ),
         actions: [
-          IconButton(
-            icon: Icon(_torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded),
-            tooltip: isHi ? 'फ़्लैशलाइट' : 'Torch',
+          TextButton.icon(
+            key: const Key('btn_scanner_flash'),
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            icon: Icon(_torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded, size: 20),
+            label: Text(
+              loc.tr('kyc_scanner_flash'),
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+            ),
             onPressed: () async {
-              await _controller.toggleTorch();
-              if (mounted) setState(() => _torchOn = !_torchOn);
+              try {
+                await _controller.toggleTorch();
+                if (mounted) setState(() => _torchOn = !_torchOn);
+              } catch (_) {}
             },
           ),
         ],
       ),
       body: LayoutBuilder(
         builder: (context, constraints) {
-          const boxSize = 250.0;
+          const boxSize = 256.0;
           final left = ((constraints.maxWidth - boxSize) / 2).clamp(0.0, constraints.maxWidth);
-          final top = ((constraints.maxHeight - boxSize) / 2).clamp(0.0, constraints.maxHeight);
-          final scanWindow = Rect.fromLTWH(left, top, boxSize, boxSize);
+          final top = ((constraints.maxHeight - boxSize) / 2 - 24).clamp(24.0, constraints.maxHeight);
+          final guideRect = Rect.fromLTWH(left, top, boxSize, boxSize);
 
           return Stack(
             children: [
               MobileScanner(
                 controller: _controller,
-                scanWindow: scanWindow,
                 onDetect: _onDetect,
                 errorBuilder: (context, error) {
                   return Center(
@@ -122,16 +139,14 @@ class _RunnerAadhaarQrCameraScreenState extends State<RunnerAadhaarQrCameraScree
                           const Icon(Icons.videocam_off_rounded, color: Colors.white70, size: 48),
                           const SizedBox(height: 12),
                           Text(
-                            isHi
-                                ? 'कैमरा उपलब्ध नहीं है या अनुमति अस्वीकृत है। आप क्यूआर फोटो या ई-आधार पीडीएफ अपलोड कर सकते हैं।'
-                                : 'Camera is unavailable or permission was denied. You can upload a QR image or e-Aadhaar PDF instead.',
+                            loc.tr('kyc_scanner_unavailable'),
                             textAlign: TextAlign.center,
                             style: const TextStyle(color: Colors.white, fontSize: 14),
                           ),
                           const SizedBox(height: 16),
                           ElevatedButton(
                             onPressed: () => Navigator.of(context).pop(),
-                            child: Text(isHi ? 'वापस जाएं' : 'Go Back'),
+                            child: Text(loc.tr('kyc_btn_back')),
                           ),
                         ],
                       ),
@@ -142,25 +157,62 @@ class _RunnerAadhaarQrCameraScreenState extends State<RunnerAadhaarQrCameraScree
               IgnorePointer(
                 child: CustomPaint(
                   size: Size(constraints.maxWidth, constraints.maxHeight),
-                  painter: _SquareQrCutoutPainter(scanWindow: scanWindow),
+                  painter: _SquareQrCutoutPainter(scanWindow: guideRect),
                 ),
               ),
               Positioned(
                 left: 24,
                 right: 24,
-                bottom: 36,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.78),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    isHi
-                        ? 'आधार कार्ड के बड़े क्यूआर कोड को चौकोर फ्रेम के अंदर रखें।'
-                        : 'Align the large Aadhaar QR inside the square frame in bright light.',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                bottom: 34,
+                child: SafeArea(
+                  top: false,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: RunnerPalette.navyDeep.withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: RunnerPalette.goldAccent.withValues(alpha: 0.55)),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          loc.tr('kyc_scanner_guide'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: RunnerPalette.goldAccent,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                loc.tr('kyc_scanner_status'),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

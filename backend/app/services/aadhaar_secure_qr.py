@@ -2433,7 +2433,7 @@ def evaluate_user_onboarding_kyc(user: Any) -> Dict[str, Any]:
     dob_str = (data.get("dob") or "").strip() or None
     adult_ok, age_years, age_reason = is_adult_from_dob(
         dob_str,
-        require_dob=manual_kyc_submitted,
+        require_dob=bool(manual_kyc_submitted and dob_str),
     )
 
     raw_name = (data.get("name") or "").strip()

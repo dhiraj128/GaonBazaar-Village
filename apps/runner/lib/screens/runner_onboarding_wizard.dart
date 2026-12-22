@@ -4,9 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:localization/localization.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../state/runner_state.dart';
+import '../theme/runner_theme.dart';
 import '../widgets/aadhaar_qr_camera_sheet.dart';
 import 'runner_auth_screen.dart';
 import 'runner_pending_approval_screen.dart';
@@ -18,6 +21,9 @@ class RunnerOnboardingWizard extends StatefulWidget {
   final Future<PickedKycFile?> Function()? onPickManualFrontFile;
   final Future<PickedKycFile?> Function()? onPickManualBackFile;
   final Future<PickedKycFile?> Function()? onPickManualSelfieFile;
+  final Future<PickedKycFile?> Function(String slot)? onPickManualCameraFile;
+  final Future<PickedKycFile?> Function(String slot)? onPickManualGalleryFile;
+  final Future<bool> Function(Uri uri)? onLaunchUidaiUrl;
 
   const RunnerOnboardingWizard({
     super.key,
@@ -26,6 +32,9 @@ class RunnerOnboardingWizard extends StatefulWidget {
     this.onPickManualFrontFile,
     this.onPickManualBackFile,
     this.onPickManualSelfieFile,
+    this.onPickManualCameraFile,
+    this.onPickManualGalleryFile,
+    this.onLaunchUidaiUrl,
   });
 
   @override
@@ -81,9 +90,6 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
   final _manualLast4Ctrl = TextEditingController();
   PickedKycFile? _manualFrontFile;
   PickedKycFile? _manualBackFile;
-  PickedKycFile? _manualSelfieFile;
-  bool _isManualSubmitting = false;
-  String? _manualErrorMessage;
   String? _manualSubmittedDob;
   String? _manualSubmittedMaskedAadhaar;
 
@@ -544,70 +550,125 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
     }
   }
 
+  AadhaarKycLabels _kycLabels(BuildContext context) {
+    final loc = GBLocalizations.of(context);
+    return AadhaarKycLabels(
+      screenTitle: loc.tr('kyc_screen_title'),
+      oldCardNotice: loc.tr('kyc_old_card_notice'),
+      opt1Title: loc.tr('kyc_opt1_title'),
+      opt1Subtitle: loc.tr('kyc_opt1_subtitle'),
+      opt1Badge: loc.tr('kyc_opt1_badge'),
+      opt2Title: loc.tr('kyc_opt2_title'),
+      opt2Subtitle: loc.tr('kyc_opt2_subtitle'),
+      opt3Title: loc.tr('kyc_opt3_title'),
+      opt3Subtitle: loc.tr('kyc_opt3_subtitle'),
+      orDivider: loc.tr('kyc_or_divider'),
+      opt4Title: loc.tr('kyc_opt4_title'),
+      opt4Subtitle: loc.tr('kyc_opt4_subtitle'),
+      manualTitle: loc.tr('kyc_manual_title'),
+      manualNameLabel: loc.tr('kyc_manual_name_label'),
+      manualNameHint: loc.tr('kyc_manual_name_hint'),
+      manualFrontTitle: loc.tr('kyc_manual_front_title'),
+      manualBackTitle: loc.tr('kyc_manual_back_title'),
+      btnTakePhoto: loc.tr('kyc_btn_take_photo'),
+      btnUploadGallery: loc.tr('kyc_btn_upload_gallery'),
+      btnSubmitContinue: loc.tr('kyc_btn_submit_continue'),
+      btnSubmitting: loc.tr('kyc_btn_submitting'),
+      btnRescan: loc.tr('kyc_btn_rescan'),
+      btnUnlock: loc.tr('kyc_btn_unlock'),
+      pdfPwdTitle: loc.tr('kyc_pdf_pwd_title'),
+      pdfPwdDesc: loc.tr('kyc_pdf_pwd_desc'),
+      pdfPwdHint: loc.tr('kyc_pdf_pwd_hint'),
+      zipShareTitle: loc.tr('kyc_zip_share_title'),
+      zipShareDesc: loc.tr('kyc_zip_share_desc'),
+      zipShareHint: loc.tr('kyc_zip_share_hint'),
+      statusUploadedPending: loc.tr('kyc_status_uploaded_pending'),
+      statusUploadedNote: loc.tr('kyc_status_uploaded_note'),
+      statusVerified: loc.tr('kyc_status_verified'),
+      statusDetecting: loc.tr('kyc_status_detecting'),
+      statusDetectingDesc: loc.tr('kyc_status_detecting_desc'),
+      statusVerifying: loc.tr('kyc_status_verifying'),
+      statusVerifyingDesc: loc.tr('kyc_status_verifying_desc'),
+      statusFailed: loc.tr('kyc_status_failed'),
+      statusNoQr: loc.tr('kyc_status_no_qr'),
+      selectedFile: loc.tr('kyc_selected_file'),
+      attached: loc.tr('kyc_attached'),
+      verifiedName: loc.tr('kyc_verified_name'),
+      submittedName: loc.tr('kyc_submitted_name'),
+      maskedAadhaar: loc.tr('kyc_masked_aadhaar'),
+      dobGender: loc.tr('kyc_dob_gender'),
+      verifiedAddress: loc.tr('kyc_verified_address'),
+      errLegacyQr: loc.tr('kyc_err_legacy_qr'),
+      errNoQr: loc.tr('kyc_err_no_qr'),
+      errInvalidPwd: loc.tr('kyc_err_invalid_pwd'),
+      errPdfPwdRequired: loc.tr('kyc_err_pdf_pwd_required'),
+      errShareCodeRequired: loc.tr('kyc_err_share_code_required'),
+      errSignature: loc.tr('kyc_err_signature'),
+      errNetwork: loc.tr('kyc_err_network'),
+      errTimeout: loc.tr('kyc_err_timeout'),
+      errUnsupportedFile: loc.tr('kyc_err_unsupported_file'),
+      errFileTooLarge: loc.tr('kyc_err_file_too_large'),
+      errMissingName: loc.tr('kyc_err_missing_name'),
+      errMissingFrontBack: loc.tr('kyc_err_missing_front_back'),
+      errBrowserOpen: loc.tr('kyc_err_browser_open'),
+      errFileRead: loc.tr('kyc_err_file_read'),
+      errAgeUnder18: loc.tr('kyc_err_age_under_18'),
+      errInvalidDob: loc.tr('kyc_err_invalid_dob'),
+      errGeneric: loc.tr('kyc_err_generic'),
+    );
+  }
+
   Future<void> _handleScanWithCamera() async {
     final state = RunnerStateProvider.of(context);
-    final isHi = state.isHindi;
-    if (!_identityConsent) {
-      _showError(isHi
-          ? 'कृपया पहले पहचान सत्यापन की सहमति स्वीकार करें।'
-          : 'Please accept the identity verification consent checkbox first.');
-      return;
-    }
+    final loc = GBLocalizations.of(context);
+    final labels = _kycLabels(context);
 
     String? rawQr;
     if (widget.onCaptureQrWithCamera != null) {
       rawQr = await widget.onCaptureQrWithCamera!();
     } else {
       rawQr = await Navigator.of(context).push<String>(
-        MaterialPageRoute(builder: (_) => RunnerAadhaarQrCameraScreen(isHindi: isHi)),
+        MaterialPageRoute(
+          builder: (_) => RunnerAadhaarQrCameraScreen(isHindi: loc.isHindi),
+        ),
       );
     }
 
     if (!mounted) return;
-    if (rawQr == null || rawQr.trim().isEmpty) {
+    if (rawQr == null) return;
+    if (rawQr.trim().isEmpty) {
       setState(() {
         _qrStatus = AadhaarQrScanStatus.qrNotDetected;
-        _qrErrorMessage = isHi
-            ? 'कोई क्यूआर कोड स्कैन नहीं किया गया। पुनः प्रयास करें, ई-आधार पीडीएफ अपलोड करें या नीचे मैनुअल दस्तावेज़ जमा करें।'
-            : 'No QR code captured. Retry camera scan, upload your official e-Aadhaar PDF, or submit documents manually below.';
+        _qrErrorMessage = labels.errNoQr;
       });
       return;
     }
 
     setState(() {
+      _identityConsent = true;
       _qrStatus = AadhaarQrScanStatus.qrDetected;
       _qrErrorMessage = null;
       _needsPdfPassword = false;
-      _manualErrorMessage = null;
     });
     try {
-      await Future<void>.delayed(const Duration(milliseconds: 120));
+      await Future<void>.delayed(const Duration(milliseconds: 80));
       if (!mounted) return;
       setState(() => _qrStatus = AadhaarQrScanStatus.verifyingSignature);
 
       final res = await state.verifyAadhaarQr(qrData: rawQr.trim(), consentAccepted: true);
       if (!mounted) return;
-      _handleQrVerifyResult(res, isHi);
+      _handleQrVerifyResult(res, loc.isHindi, labels);
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _qrStatus = AadhaarQrScanStatus.verificationFailed;
-        _qrErrorMessage = isHi
-            ? 'आधार क्यूआर सत्यापन के दौरान नेटवर्क समस्या आई। कृपया पुनः प्रयास करें।'
-            : 'Unable to verify Aadhaar QR right now. Please check your connection and retry.';
+        _qrErrorMessage = labels.errNetwork;
       });
     }
   }
 
   Future<void> _handleUploadAadhaarFile() async {
-    final state = RunnerStateProvider.of(context);
-    final isHi = state.isHindi;
-    if (!_identityConsent) {
-      _showError(isHi
-          ? 'कृपया पहले पहचान सत्यापन की सहमति स्वीकार करें।'
-          : 'Please accept the identity verification consent checkbox first.');
-      return;
-    }
+    final labels = _kycLabels(context);
 
     PickedKycFile? picked;
     try {
@@ -619,7 +680,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
           allowedExtensions: const ['pdf', 'zip', 'xml', 'png', 'jpg', 'jpeg', 'webp'],
         );
         if (result != null) {
-          final bytes = await result.readAsBytes();
+          final bytes = await result.readAsBytes().timeout(const Duration(seconds: 10));
           picked = PickedKycFile(fileName: result.name, bytes: bytes);
         }
       }
@@ -627,9 +688,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       if (!mounted) return;
       setState(() {
         _qrStatus = AadhaarQrScanStatus.verificationFailed;
-        _qrErrorMessage = isHi
-            ? 'चयनित फ़ाइल पढ़ी नहीं जा सकी। कृपया दूसरी स्पष्ट फोटो या पीडीएफ चुनें।'
-            : 'Could not read the selected file. Please choose another clear photo or e-Aadhaar PDF.';
+        _qrErrorMessage = labels.errFileRead;
       });
       return;
     }
@@ -639,12 +698,11 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       setState(() {
         _selectedKycFileName = picked!.fileName;
         _qrStatus = AadhaarQrScanStatus.verificationFailed;
-        _qrErrorMessage = isHi
-            ? 'फ़ाइल का आकार 14 एमबी से अधिक है। कृपया स्पष्ट क्रॉप की गई फोटो या ई-आधार पीडीएफ अपलोड करें।'
-            : 'Selected file exceeds 14 MB. Please upload a clearer cropped QR photo or e-Aadhaar PDF.';
+        _qrErrorMessage = labels.errFileTooLarge;
       });
       return;
     }
+    _identityConsent = true;
     _pendingEncryptedPdfFile = picked;
     _pdfPasswordCtrl.clear();
     await _submitPickedFile(picked, pdfPassword: null);
@@ -652,7 +710,8 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
 
   Future<void> _submitPickedFile(PickedKycFile file, {String? pdfPassword}) async {
     final state = RunnerStateProvider.of(context);
-    final isHi = state.isHindi;
+    final loc = GBLocalizations.of(context);
+    final labels = _kycLabels(context);
     setState(() {
       _selectedKycFileName = file.fileName;
       _qrStatus = AadhaarQrScanStatus.verifyingSignature;
@@ -669,14 +728,12 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         consentAccepted: true,
       );
       if (!mounted) return;
-      _handleQrVerifyResult(res, isHi, uploadedFile: file);
+      _handleQrVerifyResult(res, loc.isHindi, labels, uploadedFile: file);
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _qrStatus = AadhaarQrScanStatus.verificationFailed;
-        _qrErrorMessage = isHi
-            ? 'आधार फ़ाइल सत्यापन विफल रहा। कृपया इंटरनेट जांचें और पुनः प्रयास करें।'
-            : 'Aadhaar file verification failed. Please check your connection and retry.';
+        _qrErrorMessage = labels.errNetwork;
       });
     } finally {
       // Never retain e-Aadhaar PDF passwords or ZIP share codes in controller memory.
@@ -684,203 +741,187 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
     }
   }
 
-  Future<void> _openUidaiPortal(bool isHi) async {
+  Future<void> _openUidaiPortal() async {
+    final labels = _kycLabels(context);
+    final uri = Uri.parse(uidaiEaadhhaarDownloadUrl);
     try {
-      final uri = Uri.parse(uidaiEaadhhaarDownloadUrl);
-      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (widget.onLaunchUidaiUrl != null) {
+        final ok = await widget.onLaunchUidaiUrl!(uri);
+        if (!ok && mounted) _showError(labels.errBrowserOpen);
+        return;
+      }
+      bool launched = false;
+      try {
+        launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } catch (_) {
+        launched = false;
+      }
+      if (!launched) {
+        launched = await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
+      }
       if (!launched && mounted) {
-        _showError(isHi
-            ? 'आधिकारिक वेबसाइट ब्राउज़र में नहीं खुल सकी।'
-            : 'Could not open UIDAI portal in browser.');
+        _showError(labels.errBrowserOpen);
       }
     } catch (_) {
-      if (mounted) {
-        _showError(isHi
-            ? 'आधिकारिक वेबसाइट खोलने में समस्या आई।'
-            : 'Unable to open official UIDAI website.');
-      }
+      if (mounted) _showError(labels.errBrowserOpen);
     }
   }
 
-  Future<void> _pickManualDobDialog(bool isHi) async {
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime(now.year - 22, now.month, now.day),
-      firstDate: DateTime(1920),
-      lastDate: DateTime(now.year, now.month, now.day),
+  Future<PickedKycFile?> _pickManualCameraDoc(String slot) async {
+    if (widget.onPickManualCameraFile != null) {
+      return widget.onPickManualCameraFile!(slot);
+    }
+    if (slot == 'front' && widget.onPickManualFrontFile != null) {
+      return widget.onPickManualFrontFile!();
+    }
+    if (slot == 'back' && widget.onPickManualBackFile != null) {
+      return widget.onPickManualBackFile!();
+    }
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.camera,
+      maxWidth: 1600,
+      maxHeight: 1600,
+      imageQuality: 78,
     );
-    if (picked == null || !mounted) return;
-    final dd = picked.day.toString().padLeft(2, '0');
-    final mm = picked.month.toString().padLeft(2, '0');
-    final yyyy = picked.year.toString();
-    setState(() {
-      _manualDobCtrl.text = '$dd-$mm-$yyyy';
-      _manualErrorMessage = null;
-    });
-    _persistDraft();
+    if (picked == null) return null;
+    final bytes = await picked.readAsBytes().timeout(const Duration(seconds: 10));
+    return PickedKycFile(fileName: picked.name, bytes: bytes);
   }
 
-  Future<void> _pickManualDoc(String slot, bool isHi) async {
-    PickedKycFile? picked;
-    try {
-      if (slot == 'front' && widget.onPickManualFrontFile != null) {
-        picked = await widget.onPickManualFrontFile!();
-      } else if (slot == 'back' && widget.onPickManualBackFile != null) {
-        picked = await widget.onPickManualBackFile!();
-      } else if (slot == 'selfie' && widget.onPickManualSelfieFile != null) {
-        picked = await widget.onPickManualSelfieFile!();
-      } else {
-        final result = await FilePicker.pickFile(
-          type: FileType.custom,
-          allowedExtensions: slot == 'selfie'
-              ? const ['png', 'jpg', 'jpeg', 'webp']
-              : const ['png', 'jpg', 'jpeg', 'webp', 'pdf'],
-        );
-        if (result != null) {
-          final bytes = await result.readAsBytes();
-          picked = PickedKycFile(fileName: result.name, bytes: bytes);
-        }
-      }
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _manualErrorMessage = isHi
-            ? 'चयनित फ़ाइल पढ़ी नहीं जा सकी। कृपया स्पष्ट फ़ोटो चुनें।'
-            : 'Could not read the selected file. Please choose another clear image or PDF.';
-      });
-      return;
+  Future<PickedKycFile?> _pickManualGalleryDoc(String slot, BuildContext sheetContext) async {
+    if (widget.onPickManualGalleryFile != null) {
+      return widget.onPickManualGalleryFile!(slot);
     }
-
-    if (!mounted || picked == null) return;
-    if (picked.bytes.length > 8 * 1024 * 1024) {
-      setState(() {
-        _manualErrorMessage = isHi
-            ? 'दस्तावेज़ का आकार 8 एमबी से कम होना चाहिए।'
-            : 'Document file size must be 8 MB or less.';
-      });
-      return;
+    if (slot == 'front' && widget.onPickManualFrontFile != null) {
+      return widget.onPickManualFrontFile!();
     }
-    setState(() {
-      if (slot == 'front') {
-        _manualFrontFile = picked;
-      } else if (slot == 'back') {
-        _manualBackFile = picked;
-      } else if (slot == 'selfie') {
-        _manualSelfieFile = picked;
-      }
-      _manualErrorMessage = null;
-    });
+    if (slot == 'back' && widget.onPickManualBackFile != null) {
+      return widget.onPickManualBackFile!();
+    }
+    final loc = GBLocalizations.of(sheetContext);
+    final choice = await showModalBottomSheet<String>(
+      context: sheetContext,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              key: const Key('btn_pick_gallery_photo_option'),
+              leading: const Icon(Icons.photo_library_outlined),
+              title: Text(loc.tr('kyc_pick_photo_option')),
+              onTap: () => Navigator.of(ctx).pop('photo'),
+            ),
+            ListTile(
+              key: const Key('btn_pick_gallery_pdf_option'),
+              leading: const Icon(Icons.picture_as_pdf_outlined),
+              title: Text(loc.tr('kyc_pick_pdf_option')),
+              onTap: () => Navigator.of(ctx).pop('pdf'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == 'photo') {
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 78,
+      );
+      if (picked == null) return null;
+      final bytes = await picked.readAsBytes().timeout(const Duration(seconds: 10));
+      return PickedKycFile(fileName: picked.name, bytes: bytes);
+    }
+    if (choice == 'pdf') {
+      final result = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: const ['pdf'],
+      );
+      if (result == null) return null;
+      final bytes = await result.readAsBytes().timeout(const Duration(seconds: 10));
+      return PickedKycFile(fileName: result.name, bytes: bytes);
+    }
+    return null;
   }
 
-  Future<void> _handleSubmitManualAadhaar(bool isHi) async {
+  Future<void> _handleOpenManualUpload() async {
     final state = RunnerStateProvider.of(context);
-    if (!_identityConsent) {
-      setState(() {
-        _manualErrorMessage = isHi
-            ? 'कृपया पहले ऊपर दी गई आधार सत्यापन सहमति स्वीकार करें।'
-            : 'Please accept the identity verification consent checkbox first.';
-      });
-      return;
-    }
-    final name = _manualNameCtrl.text.trim();
-    if (name.length < 2) {
-      setState(() {
-        _manualErrorMessage = isHi
-            ? 'कृपया आधार पर दर्ज पूरा नाम लिखें।'
-            : 'Please enter your full name as printed on Aadhaar.';
-      });
-      return;
-    }
-    final dob = _manualDobCtrl.text.trim();
-    final ageCheck = evaluatePartnerDobAge(dob);
-    if (!ageCheck.isValid) {
-      setState(() {
-        _manualErrorMessage = isHi
-            ? 'कृपया सही जन्म तिथि (दिन-माह-वर्ष) दर्ज करें।'
-            : 'Please enter a valid date of birth (DD-MM-YYYY).';
-      });
-      return;
-    }
-    if (!ageCheck.isAdult) {
-      setState(() {
-        _manualErrorMessage = isHi
-            ? 'पंजीकरण के लिए उम्र कम से कम 18 वर्ष होनी चाहिए।'
-            : 'Partner age must be at least 18 years for onboarding.';
-      });
-      return;
-    }
-    final last4 = _manualLast4Ctrl.text.trim();
-    if (last4.isNotEmpty && !RegExp(r'^\d{4}$').hasMatch(last4)) {
-      setState(() {
-        _manualErrorMessage = isHi
-            ? 'कृपया आधार के केवल अंतिम 4 अंक दर्ज करें।'
-            : 'Enter only the last 4 digits of your Aadhaar number.';
-      });
-      return;
-    }
-    if (_manualFrontFile == null || _manualBackFile == null) {
-      setState(() {
-        _manualErrorMessage = isHi
-            ? 'कृपया आधार के आगे और पीछे दोनों तरफ के दस्तावेज़ अपलोड करें।'
-            : 'Please upload both Aadhaar Front and Aadhaar Back documents.';
-      });
-      return;
-    }
-
-    setState(() {
-      _isManualSubmitting = true;
-      _manualErrorMessage = null;
-    });
-
-    final res = await state.submitManualAadhaarKyc(
-      fullName: name,
-      dob: dob,
-      last4Digits: last4.isNotEmpty ? last4 : null,
-      frontBytes: _manualFrontFile!.bytes,
-      frontFileName: _manualFrontFile!.fileName,
-      backBytes: _manualBackFile!.bytes,
-      backFileName: _manualBackFile!.fileName,
-      selfieBytes: _manualSelfieFile?.bytes,
-      selfieFileName: _manualSelfieFile?.fileName,
-      consentAccepted: _identityConsent,
+    final loc = GBLocalizations.of(context);
+    final result = await Navigator.of(context).push<Map<String, dynamic>>(
+      MaterialPageRoute(
+        builder: (routeCtx) => ManualAadhaarUploadScreen(
+          isHindi: loc.isHindi,
+          labelsBuilder: _kycLabels,
+          appBarColor: RunnerPalette.navyDeep,
+          initialName: _manualNameCtrl.text,
+          initialFrontFile: _manualFrontFile,
+          initialBackFile: _manualBackFile,
+          onPickCamera: _pickManualCameraDoc,
+          onPickGallery: (slot) => _pickManualGalleryDoc(slot, routeCtx),
+          onSubmit: ({
+            required String fullName,
+            required PickedKycFile frontFile,
+            required PickedKycFile backFile,
+          }) async {
+            _manualNameCtrl.text = fullName;
+            _manualFrontFile = frontFile;
+            _manualBackFile = backFile;
+            final res = await state.submitManualAadhaarKyc(
+              fullName: fullName,
+              frontBytes: frontFile.bytes,
+              frontFileName: frontFile.fileName,
+              backBytes: backFile.bytes,
+              backFileName: backFile.fileName,
+              consentAccepted: true,
+            );
+            if (res['success'] == true) {
+              final data = res['data'] as Map<String, dynamic>? ?? <String, dynamic>{};
+              final submittedName = (data['name'] ?? fullName).toString().trim();
+              final submittedDob = (data['dob'] ?? '').toString().trim();
+              final masked = (data['masked_aadhaar'] ?? '').toString().trim();
+              if (mounted) {
+                setState(() {
+                  _identityConsent = true;
+                  _qrStatus = AadhaarQrScanStatus.manualSubmitted;
+                  _verifiedFullName = submittedName;
+                  _manualSubmittedDob = submittedDob.isNotEmpty ? submittedDob : null;
+                  _manualSubmittedMaskedAadhaar = masked.isNotEmpty ? masked : null;
+                  _qrErrorMessage = null;
+                  _needsPdfPassword = false;
+                  _pendingEncryptedPdfFile = null;
+                  if (submittedName.isNotEmpty &&
+                      !_holderEditedManually &&
+                      _accountHolderCtrl.text.trim().isEmpty) {
+                    _accountHolderCtrl.text = submittedName;
+                  }
+                });
+                await _persistDraft();
+              }
+              return (success: true, error: null, data: data);
+            }
+            return (
+              success: false,
+              error: (res['error'] ?? '').toString(),
+              data: null,
+            );
+          },
+        ),
+      ),
     );
-
-    if (!mounted) return;
-    if (res['success'] == true) {
-      final data = res['data'] as Map<String, dynamic>? ?? {};
-      final submittedName = (data['name'] ?? name).toString().trim();
-      final submittedDob = (data['dob'] ?? dob).toString().trim();
-      final masked = (data['masked_aadhaar'] ?? '').toString().trim();
-      setState(() {
-        _isManualSubmitting = false;
-        _qrStatus = AadhaarQrScanStatus.manualSubmitted;
-        _verifiedFullName = submittedName;
-        _manualSubmittedDob = submittedDob;
-        _manualSubmittedMaskedAadhaar = masked.isNotEmpty ? masked : null;
-        _qrErrorMessage = null;
-        _manualErrorMessage = null;
-        _needsPdfPassword = false;
-        _pendingEncryptedPdfFile = null;
-        if (submittedName.isNotEmpty &&
-            !_holderEditedManually &&
-            _accountHolderCtrl.text.trim().isEmpty) {
-          _accountHolderCtrl.text = submittedName;
-        }
-      });
-      _persistDraft();
-    } else {
-      final err = (res['error'] ?? '').toString();
-      setState(() {
-        _isManualSubmitting = false;
-        _manualErrorMessage = formatFriendlyAadhaarKycError(err, isHindi: isHi);
-      });
-    }
+    if (!mounted || result == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(GBLocalizations.of(context).tr('kyc_status_uploaded_pending')),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   void _handleQrVerifyResult(
     Map<String, dynamic> res,
-    bool isHi, {
+    bool isHi,
+    AadhaarKycLabels labels, {
     PickedKycFile? uploadedFile,
   }) {
     if (res['success'] == true) {
@@ -900,7 +941,6 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         _verifiedGender = gender.isNotEmpty ? gender : null;
         _verifiedAddressSummary = address.isNotEmpty ? address : null;
         _qrErrorMessage = null;
-        _manualErrorMessage = null;
         _needsPdfPassword = false;
         _pendingEncryptedPdfFile = null;
         if (name.isNotEmpty && !_holderEditedManually && _accountHolderCtrl.text.trim().isEmpty) {
@@ -928,7 +968,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         _qrStatus = noQr
             ? AadhaarQrScanStatus.qrNotDetected
             : AadhaarQrScanStatus.verificationFailed;
-        _qrErrorMessage = formatFriendlyAadhaarKycError(err, isHindi: isHi);
+        _qrErrorMessage = formatFriendlyAadhaarKycError(err, isHindi: isHi, labels: labels);
       });
     }
   }
@@ -1173,9 +1213,10 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
     final state = RunnerStateProvider.of(context);
     final isHi = state.isHindi;
 
+    final loc = GBLocalizations.of(context);
     final stepTitles = isHi
-        ? ['वाहन', 'क्षेत्र', 'आधार क्यूआर', 'पेआउट', 'सबमिट']
-        : ['Vehicle', 'Area', 'Aadhaar QR', 'Payout', 'Review'];
+        ? ['वाहन', 'क्षेत्र', loc.tr('kyc_screen_title'), 'पेआउट', 'सबमिट']
+        : ['Vehicle', 'Area', loc.tr('kyc_screen_title'), 'Payout', 'Review'];
 
     String nextCtaLabel() {
       if (_currentPage == 1) {
@@ -1742,6 +1783,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
   }
 
   Widget _buildStep2IdentityQr(RunnerAppState state, bool isHi) {
+    final labels = _kycLabels(context);
     final effectiveStatus = (_qrStatus == AadhaarQrScanStatus.readyToScan && state.isManualKycSubmitted)
         ? AadhaarQrScanStatus.manualSubmitted
         : (_qrStatus == AadhaarQrScanStatus.readyToScan && state.isAadhaarVerified)
@@ -1752,16 +1794,13 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       children: [
         AadhaarQrKycSection(
           isHindi: isHi,
+          labels: labels,
           status: effectiveStatus,
-          consentAccepted: _identityConsent,
-          onConsentChanged: (val) {
-            setState(() => _identityConsent = val);
-            _persistDraft();
-          },
           onScanWithCamera: _handleScanWithCamera,
           onUploadDocument: _handleUploadAadhaarFile,
           onRetry: _handleRetryScan,
-          onOpenUidaiPortal: () => _openUidaiPortal(isHi),
+          onOpenUidaiPortal: _openUidaiPortal,
+          onOpenManualUpload: _handleOpenManualUpload,
           verifiedName: _verifiedFullName ?? state.verifiedIdentityName,
           maskedAadhaar: _verifiedMaskedAadhaar,
           dob: _verifiedDob,
@@ -1777,19 +1816,6 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
                     _pendingEncryptedPdfFile!,
                     pdfPassword: _pdfPasswordCtrl.text.trim(),
                   ),
-          isManualSubmitting: _isManualSubmitting,
-          manualNameController: _manualNameCtrl,
-          manualDobController: _manualDobCtrl,
-          manualLast4Controller: _manualLast4Ctrl,
-          onPickManualDob: () => _pickManualDobDialog(isHi),
-          manualFrontFileName: _manualFrontFile?.fileName,
-          manualBackFileName: _manualBackFile?.fileName,
-          manualSelfieFileName: _manualSelfieFile?.fileName,
-          onPickManualFront: () => _pickManualDoc('front', isHi),
-          onPickManualBack: () => _pickManualDoc('back', isHi),
-          onPickManualSelfie: () => _pickManualDoc('selfie', isHi),
-          onSubmitManualAadhaar: () => _handleSubmitManualAadhaar(isHi),
-          manualErrorMessage: _manualErrorMessage,
           manualSubmittedName: _verifiedFullName ?? state.submittedIdentityName,
           manualSubmittedDob: _manualSubmittedDob ?? state.currentUser?.aadhaarDob,
           manualSubmittedMaskedAadhaar: _manualSubmittedMaskedAadhaar,

@@ -123,7 +123,7 @@ class _ManualKycRunnerApi extends GBApiClient {
   @override
   Future<ApiResponse<Map<String, dynamic>>> submitManualAadhaarKyc({
     required String fullName,
-    required String dob,
+    String? dob,
     String? last4Digits,
     required String aadhaarFrontBase64,
     String? aadhaarFrontFileName,
@@ -146,13 +146,14 @@ class _ManualKycRunnerApi extends GBApiClient {
       data: {
         'submitted': true,
         'status': 'MANUAL_REVIEW_PENDING',
+        'status_code': 'DOCUMENTS_UPLOADED_PENDING_REVIEW',
         'kyc_status': 'manual_review_pending',
         'digital_signature_verified': false,
         'manual_review_submitted': true,
         'name': fullName,
-        'dob': dob,
-        'age_years': 30,
+        'dob': dob ?? '',
         'masked_aadhaar': last4Digits != null ? 'XXXX-XXXX-$last4Digits' : null,
+        'message': 'Documents uploaded! Verification is in progress.',
       },
     );
   }
@@ -212,9 +213,10 @@ Future<void> _scrollTo(WidgetTester tester, Finder target) async {
 
 void main() {
   testWidgets(
-    'Runner QR-first -> legacy QR fails -> UIDAI link + Manual 18+ age check + honest Pending Admin Review in Hindi-only mode',
+    'Runner Digital KYC 3-screen flow: collapsed Screen 1 -> Option 3 external URL -> Screen 2 vertical manual upload in Hindi with zero English leaks',
     (tester) async {
       SharedPreferences.setMockInitialValues({'gb_runner_locale': 'hi'});
+      Uri? launchedUri;
       final api = _ManualKycRunnerApi()..currentLanguage = 'hi';
       final state = RunnerAppState(apiClient: api, skipHostProbe: true)
         ..currentLocale = 'hi'
@@ -232,12 +234,16 @@ void main() {
             state,
             RunnerOnboardingWizard(
               onCaptureQrWithCamera: () async => '<PrintLetterBarcodeData uid="9999" />',
-              onPickManualFrontFile: () async => PickedKycFile(
-                fileName: 'front.jpg',
+              onLaunchUidaiUrl: (uri) async {
+                launchedUri = uri;
+                return true;
+              },
+              onPickManualCameraFile: (slot) async => PickedKycFile(
+                fileName: '${slot}_cam.jpg',
                 bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]),
               ),
-              onPickManualBackFile: () async => PickedKycFile(
-                fileName: 'back.jpg',
+              onPickManualGalleryFile: (slot) async => PickedKycFile(
+                fileName: '${slot}_gal.jpg',
                 bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]),
               ),
             ),
@@ -261,50 +267,64 @@ void main() {
         await tester.tap(find.widgetWithText(GBPrimaryButton, 'डिलीवरी क्षेत्र पक्का करें'));
         await tester.pumpAndSettle();
 
-        // Step 2: QR Scan first
-        await _scrollTo(tester, find.byKey(const Key('kyc_consent_checkbox')));
-        await tester.tap(find.byKey(const Key('kyc_consent_checkbox')));
+        // Screen 1: Digital KYC — strictly vertical, all collapsed, pure Hindi
+        expect(find.text('डिजिटल केवाईसी'), findsWidgets);
+        expect(find.text('पुराना आधार कार्ड मान्य नहीं है। नया ई-आधार इस्तेमाल करें।'), findsOneWidget);
+        expect(find.text('1. आधार क्यूआर कोड स्कैन करें'), findsOneWidget);
+        expect(find.text('सबसे तेज़'), findsOneWidget);
+        expect(find.text('2. आधार क्यूआर अपलोड करें'), findsOneWidget);
+        expect(find.text('3. नया ई-आधार डाउनलोड करें'), findsOneWidget);
+        expect(find.text('या'), findsOneWidget);
+        expect(find.text('4. आधार मैन्युअल रूप से अपलोड करें'), findsOneWidget);
+        expect(find.byKey(const Key('manual_aadhaar_name_field')), findsNothing);
+        expect(find.textContaining('Digital KYC'), findsNothing);
+        expect(find.textContaining('Fastest'), findsNothing);
+
+        // Option 3 launches existing UIDAI URL directly
+        await _scrollTo(tester, find.byKey(const Key('btn_open_uidai_eaadhaar_portal')));
+        await tester.tap(find.byKey(const Key('btn_open_uidai_eaadhaar_portal')));
         await tester.pumpAndSettle();
+        expect(launchedUri?.toString(), uidaiEaadhhaarDownloadUrl);
+
+        // Legacy QR fails -> localized Hindi message pointing to Option 3 / Option 4
         await _scrollTo(tester, find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
         await tester.tap(find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
         await tester.pumpAndSettle();
+        expect(find.textContaining('विकल्प 3'), findsOneWidget);
+        expect(find.textContaining('विकल्प 4'), findsOneWidget);
+        expect(find.textContaining('LEGACY_XML_UNSIGNED'), findsNothing);
 
-        expect(find.byKey(const Key('aadhaar_fallback_options_panel')), findsOneWidget);
-        expect(find.text('https://myaadhaar.uidai.gov.in/genricDownloadAadhaar/en'), findsOneWidget);
-        expect(find.textContaining('Super Admin Review'), findsNothing);
-
-        // Option 2 manual form -> reject minor DOB < 18
-        await _scrollTo(tester, find.byKey(const Key('btn_show_manual_aadhaar_form')));
-        await tester.tap(find.byKey(const Key('btn_show_manual_aadhaar_form')));
+        // Option 4 opens Screen 2 (inner screen)
+        await _scrollTo(tester, find.byKey(const Key('btn_open_manual_aadhaar_screen')));
+        await tester.tap(find.byKey(const Key('btn_open_manual_aadhaar_screen')));
         await tester.pumpAndSettle();
 
-        await _scrollTo(tester, find.byKey(const Key('manual_aadhaar_name_field')));
+        expect(find.text('आधार मैन्युअल अपलोड'), findsOneWidget);
+        expect(find.byKey(const Key('manual_aadhaar_dob_field')), findsNothing);
+        expect(find.byKey(const Key('manual_aadhaar_last4_field')), findsNothing);
+        expect(find.text('कैमरे से फोटो खींचें'), findsNWidgets(2));
+        expect(find.text('गैलरी से अपलोड करें'), findsNWidgets(2));
+        expect(find.textContaining('Take Photo'), findsNothing);
+        expect(find.textContaining('Submit & Continue'), findsNothing);
+
         await tester.enterText(find.byKey(const Key('manual_aadhaar_name_field')), 'भोला कुमार');
-        await tester.enterText(find.byKey(const Key('manual_aadhaar_dob_field')), '10-10-2012');
-        await _scrollTo(tester, find.byKey(const Key('btn_upload_manual_aadhaar_front')));
-        await tester.tap(find.byKey(const Key('btn_upload_manual_aadhaar_front')));
+        await tester.tap(find.byKey(const Key('btn_manual_front_camera')));
         await tester.pumpAndSettle();
-        await _scrollTo(tester, find.byKey(const Key('btn_upload_manual_aadhaar_back')));
-        await tester.tap(find.byKey(const Key('btn_upload_manual_aadhaar_back')));
+        await tester.ensureVisible(find.byKey(const Key('btn_manual_back_gallery')));
+        await tester.tap(find.byKey(const Key('btn_manual_back_gallery')));
         await tester.pumpAndSettle();
-
-        await _scrollTo(tester, find.byKey(const Key('btn_submit_manual_aadhaar')));
-        await tester.tap(find.byKey(const Key('btn_submit_manual_aadhaar')));
-        await tester.pumpAndSettle();
-        expect(find.text('पंजीकरण के लिए उम्र कम से कम 18 वर्ष होनी चाहिए।'), findsOneWidget);
-        expect(api.capturedManualPayload, isNull);
-
-        // Valid adult DOB submits manual docs cleanly
-        await _scrollTo(tester, find.byKey(const Key('manual_aadhaar_dob_field')));
-        await tester.enterText(find.byKey(const Key('manual_aadhaar_dob_field')), '05-03-1995');
-        await _scrollTo(tester, find.byKey(const Key('btn_submit_manual_aadhaar')));
         await tester.tap(find.byKey(const Key('btn_submit_manual_aadhaar')));
         await tester.pumpAndSettle();
 
-        expect(api.capturedManualPayload?['dob'], '05-03-1995');
+        expect(api.capturedManualPayload?['full_name'], 'भोला कुमार');
+        expect(api.capturedManualPayload?['dob'], isNull);
         expect(state.isAadhaarVerified, isFalse);
         expect(state.isManualKycSubmitted, isTrue);
         expect(find.byKey(const Key('manual_kyc_submitted_banner')), findsOneWidget);
+        expect(find.text('दस्तावेज़ अपलोड हो गए हैं! वेरिफिकेशन जारी है।'), findsWidgets);
+
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
 
         // Step 3 -> UPI Payout
         await tester.tap(find.widgetWithText(GBPrimaryButton, 'आगे बढ़ें'));

@@ -3596,7 +3596,7 @@ class GBApiClient {
               'consent_accepted': consentAccepted,
             }),
           )
-          .timeout(const Duration(seconds: 50));
+          .timeout(const Duration(seconds: 25));
       if (response.statusCode == 200) {
         return ApiResponse(
           isSuccess: true,
@@ -3609,6 +3609,12 @@ class GBApiClient {
         errorMessage: _extractErrorMessage(response),
         statusCode: response.statusCode,
       );
+    } on TimeoutException {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: 'QR_EXTRACT_TIMEOUT',
+        statusCode: 408,
+      );
     } catch (e) {
       return ApiResponse(
         isSuccess: false,
@@ -3618,11 +3624,11 @@ class GBApiClient {
     }
   }
 
-  /// Submits manual Aadhaar Front/Back/Selfie documents with 18+ DOB for Super Admin review.
+  /// Submits manual Aadhaar Front/Back/Selfie documents for Super Admin review.
   /// Never marks the partner as UIDAI cryptographically verified.
   Future<ApiResponse<Map<String, dynamic>>> submitManualAadhaarKyc({
     required String fullName,
-    required String dob,
+    String? dob,
     String? last4Digits,
     required String aadhaarFrontBase64,
     String? aadhaarFrontFileName,
@@ -3634,13 +3640,14 @@ class GBApiClient {
     bool consentAccepted = true,
   }) async {
     try {
+      final cleanDob = (dob ?? '').trim();
       final response = await _authedHttp
           .post(
             Uri.parse('$baseUrl${Endpoints.aadhaarManualSubmit}'),
             headers: _headers(),
             body: jsonEncode({
               'full_name': fullName.trim(),
-              'dob': dob.trim(),
+              if (cleanDob.isNotEmpty) 'dob': cleanDob,
               if (last4Digits != null && last4Digits.trim().isNotEmpty)
                 'last_4_digits': last4Digits.trim(),
               'aadhaar_front_base64': aadhaarFrontBase64,
@@ -3657,7 +3664,7 @@ class GBApiClient {
               'consent_accepted': consentAccepted,
             }),
           )
-          .timeout(const Duration(seconds: 60));
+          .timeout(const Duration(seconds: 30));
       if (response.statusCode == 200) {
         return ApiResponse(
           isSuccess: true,
@@ -3669,6 +3676,12 @@ class GBApiClient {
         isSuccess: false,
         errorMessage: _extractErrorMessage(response),
         statusCode: response.statusCode,
+      );
+    } on TimeoutException {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: 'UPLOAD_TIMEOUT',
+        statusCode: 408,
       );
     } catch (e) {
       return ApiResponse(

@@ -1,31 +1,69 @@
+import 'dart:typed_data';
 import 'package:design_system/design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('AadhaarQrKycSection Offline ZIP Share Code & guidance', () {
-    test('formatFriendlyAadhaarKycError enforces strict single-language guidance and 18+ error', () {
-      final oldEn = formatFriendlyAadhaarKycError(
-        'Legacy XML Aadhaar QR does not contain digital signature',
+  group('Digital KYC Screen 1, Screen 2 & Localization', () {
+    test('formatFriendlyAadhaarKycError maps all status/error codes cleanly with zero English in Hindi', () {
+      final legacyEn = formatFriendlyAadhaarKycError(
+        'LEGACY_XML_UNSIGNED: older Aadhaar QR',
         isHindi: false,
       );
-      expect(oldEn.toLowerCase(), contains('e-aadhaar pdf'));
-      expect(oldEn.toLowerCase(), contains('submit aadhaar documents manually'));
+      expect(legacyEn.toLowerCase(), contains('option 3'));
+      expect(legacyEn.toLowerCase(), contains('option 4'));
 
-      final noQrHi = formatFriendlyAadhaarKycError('No readable QR code detected', isHindi: true);
-      expect(noQrHi, contains('बिना चमक'));
-      expect(noQrHi, contains('ई-आधार पीडीएफ'));
-      expect(RegExp(r'[A-Za-z]{2,}').hasMatch(noQrHi), isFalse);
-
-      final ageHi = formatFriendlyAadhaarKycError(
-        'AGE_UNDER_18: Partner age must be 18+',
+      final legacyHi = formatFriendlyAadhaarKycError(
+        'LEGACY_XML_UNSIGNED: older Aadhaar QR',
         isHindi: true,
       );
+      expect(legacyHi, contains('विकल्प 3'));
+      expect(legacyHi, contains('विकल्प 4'));
+      expect(RegExp(r'[A-Za-z]{2,}').hasMatch(legacyHi), isFalse);
+
+      final noQrHi = formatFriendlyAadhaarKycError('No readable QR code detected', isHindi: true);
+      expect(noQrHi, contains('क्यूआर'));
+      expect(RegExp(r'[A-Za-z]{2,}').hasMatch(noQrHi), isFalse);
+
+      final invalidPwdHi = formatFriendlyAadhaarKycError(
+        'INVALID_PDF_PASSWORD: wrong password',
+        isHindi: true,
+      );
+      expect(invalidPwdHi, contains('गलत पीडीएफ पासवर्ड'));
+      expect(RegExp(r'[A-Za-z]{2,}').hasMatch(invalidPwdHi), isFalse);
+
+      final timeoutHi = formatFriendlyAadhaarKycError('QR_EXTRACT_TIMEOUT', isHindi: true);
+      expect(timeoutHi, contains('समय'));
+      expect(RegExp(r'[A-Za-z]{2,}').hasMatch(timeoutHi), isFalse);
+
+      final pendingHi = formatFriendlyAadhaarKycError(
+        'AUTO_VERIFY_TIMEOUT_PENDING_MANUAL',
+        isHindi: true,
+      );
+      expect(pendingHi, 'दस्तावेज़ अपलोड हो गए हैं! वेरिफिकेशन जारी है।');
+      expect(RegExp(r'[A-Za-z]{2,}').hasMatch(pendingHi), isFalse);
+
+      final pendingEn = formatFriendlyAadhaarKycError(
+        'AUTO_VERIFY_ERROR_PENDING_MANUAL',
+        isHindi: false,
+      );
+      expect(pendingEn, 'Documents uploaded! Verification is in progress.');
+
+      final rawEngInHi = formatFriendlyAadhaarKycError(
+        'Internal Server Error: Traceback FooBar',
+        isHindi: true,
+      );
+      expect(RegExp(r'[A-Za-z]{2,}').hasMatch(rawEngInHi), isFalse);
+
+      final unsupportedHi = formatFriendlyAadhaarKycError('UNSUPPORTED_FILE_TYPE', isHindi: true);
+      expect(RegExp(r'[A-Za-z]{2,}').hasMatch(unsupportedHi), isFalse);
+
+      final ageHi = formatFriendlyAadhaarKycError('AGE_UNDER_18: must be 18+', isHindi: true);
       expect(ageHi, contains('18 वर्ष'));
       expect(RegExp(r'[A-Za-z]{2,}').hasMatch(ageHi), isFalse);
 
       final sigEn = formatFriendlyAadhaarKycError('UIDAI signature verification failed', isHindi: false);
-      expect(sigEn.toLowerCase(), contains('digital signature could not be verified'));
+      expect(sigEn.toLowerCase(), contains('could not verify the aadhaar qr signature'));
     });
 
     test('evaluatePartnerDobAge accurately checks 18+ age boundary', () {
@@ -45,9 +83,99 @@ void main() {
       expect(invalid.isAdult, isFalse);
     });
 
-    testWidgets('shows Share Code prompt in pure Hindi without English words when ZIP selected', (tester) async {
-      final pwdCtrl = TextEditingController();
+    testWidgets('Screen 1 renders all 4 collapsed vertical options in English without expanded forms',
+        (tester) async {
+      var scanTapped = false;
+      var uploadTapped = false;
+      var uidaiTapped = false;
+      var manualTapped = false;
 
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: AadhaarQrKycSection(
+                isHindi: false,
+                status: AadhaarQrScanStatus.readyToScan,
+                onScanWithCamera: () => scanTapped = true,
+                onUploadDocument: () => uploadTapped = true,
+                onOpenUidaiPortal: () => uidaiTapped = true,
+                onOpenManualUpload: () => manualTapped = true,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Digital KYC'), findsOneWidget);
+      expect(find.text('Old Aadhaar cards are not supported. Use a new e-Aadhaar.'), findsOneWidget);
+      expect(find.text('1. Scan Aadhaar QR Code'), findsOneWidget);
+      expect(find.text('Fastest'), findsOneWidget);
+      expect(find.text('2. Upload Aadhaar QR'), findsOneWidget);
+      expect(find.text('3. Download New e-Aadhaar'), findsOneWidget);
+      expect(find.text('OR'), findsOneWidget);
+      expect(find.text('4. Upload Aadhaar Manually'), findsOneWidget);
+
+      // No expanded form fields on Screen 1
+      expect(find.byKey(const Key('manual_aadhaar_name_field')), findsNothing);
+      expect(find.byKey(const Key('btn_manual_front_camera')), findsNothing);
+
+      // Strict vertical ordering
+      final r1 = tester.getRect(find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
+      final r2 = tester.getRect(find.byKey(const Key('btn_upload_aadhaar_file')));
+      final r3 = tester.getRect(find.byKey(const Key('btn_open_uidai_eaadhaar_portal')));
+      final r4 = tester.getRect(find.byKey(const Key('btn_open_manual_aadhaar_screen')));
+      expect(r1.bottom, lessThanOrEqualTo(r2.top));
+      expect(r2.bottom, lessThanOrEqualTo(r3.top));
+      expect(r3.bottom, lessThanOrEqualTo(r4.top));
+
+      await tester.tap(find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
+      await tester.tap(find.byKey(const Key('btn_upload_aadhaar_file')));
+      await tester.tap(find.byKey(const Key('btn_open_uidai_eaadhaar_portal')));
+      await tester.tap(find.byKey(const Key('btn_open_manual_aadhaar_screen')));
+      expect(scanTapped, isTrue);
+      expect(uploadTapped, isTrue);
+      expect(uidaiTapped, isTrue);
+      expect(manualTapped, isTrue);
+    });
+
+    testWidgets('Screen 1 renders pure Hindi copy with zero hardcoded English fallback', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: AadhaarQrKycSection(
+                isHindi: true,
+                status: AadhaarQrScanStatus.readyToScan,
+                onScanWithCamera: () {},
+                onUploadDocument: () {},
+                onOpenUidaiPortal: () {},
+                onOpenManualUpload: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('डिजिटल केवाईसी'), findsOneWidget);
+      expect(find.text('पुराना आधार कार्ड मान्य नहीं है। नया ई-आधार इस्तेमाल करें।'), findsOneWidget);
+      expect(find.text('1. आधार क्यूआर कोड स्कैन करें'), findsOneWidget);
+      expect(find.text('सबसे तेज़'), findsOneWidget);
+      expect(find.text('2. आधार क्यूआर अपलोड करें'), findsOneWidget);
+      expect(find.text('3. नया ई-आधार डाउनलोड करें'), findsOneWidget);
+      expect(find.text('या'), findsOneWidget);
+      expect(find.text('4. आधार मैन्युअल रूप से अपलोड करें'), findsOneWidget);
+
+      expect(find.textContaining('Digital KYC'), findsNothing);
+      expect(find.textContaining('Fastest'), findsNothing);
+      expect(find.textContaining('Download New'), findsNothing);
+      expect(find.textContaining('Upload Aadhaar'), findsNothing);
+    });
+
+    testWidgets('shows Share Code prompt in pure Hindi when Offline ZIP selected', (tester) async {
+      final pwdCtrl = TextEditingController();
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -55,8 +183,6 @@ void main() {
               child: AadhaarQrKycSection(
                 isHindi: true,
                 status: AadhaarQrScanStatus.verificationFailed,
-                consentAccepted: true,
-                onConsentChanged: (_) {},
                 onScanWithCamera: () {},
                 onUploadDocument: () {},
                 selectedFileName: 'offlineaadhaar2026.zip',
@@ -75,89 +201,64 @@ void main() {
       expect(find.textContaining('ZIP'), findsNothing);
     });
 
-    testWidgets('shows Share Code prompt when encrypted Offline e-KYC ZIP is selected', (tester) async {
-      final pwdCtrl = TextEditingController();
-      var unlockTapped = false;
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: AadhaarQrKycSection(
-                isHindi: false,
-                status: AadhaarQrScanStatus.verificationFailed,
-                consentAccepted: true,
-                onConsentChanged: (_) {},
-                onScanWithCamera: () {},
-                onUploadDocument: () {},
-                selectedFileName: 'offlineaadhaar2026.zip',
-                needsPdfPassword: true,
-                pdfPasswordController: pwdCtrl,
-                onSubmitPdfPassword: () => unlockTapped = true,
-                errorMessage: formatFriendlyAadhaarKycError('SHARE_CODE_REQUIRED', isHindi: false),
-              ),
-            ),
-          ),
-        ),
-      );
-
-      expect(find.text('Offline e-KYC Share Code Required'), findsOneWidget);
-      expect(find.byKey(const Key('eaadhaar_pdf_password_field')), findsOneWidget);
-      await tester.enterText(find.byKey(const Key('eaadhaar_pdf_password_field')), '4829');
-      await tester.tap(find.byKey(const Key('btn_unlock_eaadhaar_pdf')));
-      await tester.pump();
-      expect(unlockTapped, isTrue);
-      expect(pwdCtrl.text, '4829');
-    });
-
-    testWidgets('when QR fails, shows official UIDAI e-Aadhaar portal link and Option 2 manual form',
+    testWidgets('Screen 2 renders vertical Name + Front/Back Camera & Gallery options in Hindi & submits cleanly',
         (tester) async {
-      var uidaiTapped = false;
-      var manualSubmittedTapped = false;
-      final nameCtrl = TextEditingController(text: 'Ramesh Kumar');
-      final dobCtrl = TextEditingController(text: '15-08-1994');
-
+      String? submittedName;
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: AadhaarQrKycSection(
-                isHindi: false,
-                status: AadhaarQrScanStatus.verificationFailed,
-                consentAccepted: true,
-                onConsentChanged: (_) {},
-                onScanWithCamera: () {},
-                onUploadDocument: () {},
-                onRetry: () {},
-                onOpenUidaiPortal: () => uidaiTapped = true,
-                errorMessage: formatFriendlyAadhaarKycError('LEGACY_XML_UNSIGNED', isHindi: false),
-                manualNameController: nameCtrl,
-                manualDobController: dobCtrl,
-                manualFrontFileName: 'front.jpg',
-                manualBackFileName: 'back.jpg',
-                onPickManualFront: () {},
-                onPickManualBack: () {},
-                onSubmitManualAadhaar: () => manualSubmittedTapped = true,
-              ),
+          home: ManualAadhaarUploadScreen(
+            isHindi: true,
+            onPickCamera: (slot) async => PickedKycFile(
+              fileName: '${slot}_cam.jpg',
+              bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]),
             ),
+            onPickGallery: (slot) async => PickedKycFile(
+              fileName: '${slot}_gal.pdf',
+              bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46]),
+            ),
+            onSubmit: ({
+              required String fullName,
+              required PickedKycFile frontFile,
+              required PickedKycFile backFile,
+            }) async {
+              submittedName = fullName;
+              return (success: true, error: null, data: <String, dynamic>{'name': fullName});
+            },
           ),
         ),
       );
 
-      expect(find.byKey(const Key('aadhaar_fallback_options_panel')), findsOneWidget);
-      expect(find.text('https://myaadhaar.uidai.gov.in/genricDownloadAadhaar/en'), findsOneWidget);
-      await tester.ensureVisible(find.byKey(const Key('btn_open_uidai_eaadhaar_portal')));
-      await tester.tap(find.byKey(const Key('btn_open_uidai_eaadhaar_portal')));
-      await tester.pump();
-      expect(uidaiTapped, isTrue);
+      expect(find.text('आधार मैन्युअल अपलोड'), findsOneWidget);
+      expect(find.text('आधार कार्ड पर लिखा नाम'), findsOneWidget);
+      expect(find.text('आधार का आगे का फोटो'), findsOneWidget);
+      expect(find.text('आधार का पीछे का फोटो'), findsOneWidget);
+      expect(find.text('कैमरे से फोटो खींचें'), findsNWidgets(2));
+      expect(find.text('गैलरी से अपलोड करें'), findsNWidgets(2));
+      expect(find.text('सबमिट करें और आगे बढ़ें'), findsOneWidget);
+      // Zero unrequested DOB/last-4 fields
+      expect(find.byKey(const Key('manual_aadhaar_dob_field')), findsNothing);
+      expect(find.byKey(const Key('manual_aadhaar_last4_field')), findsNothing);
+      // Zero English labels leaking in Hindi mode
+      expect(find.textContaining('Take Photo'), findsNothing);
+      expect(find.textContaining('Upload from Gallery'), findsNothing);
+      expect(find.textContaining('Submit & Continue'), findsNothing);
 
-      await tester.ensureVisible(find.byKey(const Key('btn_submit_manual_aadhaar')));
+      await tester.enterText(find.byKey(const Key('manual_aadhaar_name_field')), 'राम कुमार');
+      await tester.tap(find.byKey(const Key('btn_manual_front_camera')));
+      await tester.pumpAndSettle();
+      expect(find.text('front_cam.jpg'), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const Key('btn_manual_back_gallery')));
+      await tester.tap(find.byKey(const Key('btn_manual_back_gallery')));
+      await tester.pumpAndSettle();
+      expect(find.text('back_gal.pdf'), findsOneWidget);
+
       await tester.tap(find.byKey(const Key('btn_submit_manual_aadhaar')));
-      await tester.pump();
-      expect(manualSubmittedTapped, isTrue);
+      await tester.pumpAndSettle();
+      expect(submittedName, 'राम कुमार');
     });
 
-    testWidgets('manualSubmitted state displays honest pending Admin review banner (never verified)', (tester) async {
+    testWidgets('manualSubmitted state shows localized pending progress message', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -165,12 +266,9 @@ void main() {
               child: AadhaarQrKycSection(
                 isHindi: false,
                 status: AadhaarQrScanStatus.manualSubmitted,
-                consentAccepted: true,
-                onConsentChanged: (_) {},
                 onScanWithCamera: () {},
                 onUploadDocument: () {},
                 manualSubmittedName: 'Sita Devi',
-                manualSubmittedDob: '10-05-1990',
                 manualSubmittedMaskedAadhaar: 'XXXX-XXXX-4321',
               ),
             ),
@@ -179,8 +277,7 @@ void main() {
       );
 
       expect(find.byKey(const Key('manual_kyc_submitted_banner')), findsOneWidget);
-      expect(find.text('Submitted for Admin Review'), findsOneWidget);
-      expect(find.textContaining('UIDAI digital QR signature is not verified'), findsOneWidget);
+      expect(find.text('Documents uploaded! Verification is in progress.'), findsOneWidget);
       expect(find.text('Sita Devi'), findsOneWidget);
     });
   });

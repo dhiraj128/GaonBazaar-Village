@@ -246,19 +246,8 @@ void main() {
     await tester.tap(find.widgetWithText(GBPrimaryButton, 'Confirm Store Location'));
     await tester.pumpAndSettle();
 
-    // Step 2: Aadhaar Secure QR — Consent guard -> Camera scan -> Verified identity reuse
-    expect(find.text('Verify Your Identity'), findsOneWidget);
-    await _scrollTo(tester, find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
-    await tester.tap(find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('consent'), findsWidgets);
-    // Wait for error SnackBar to auto-dismiss so it does not cover the bottom Next Step button
-    await tester.pump(const Duration(seconds: 5));
-    await tester.pumpAndSettle();
-
-    await _scrollTo(tester, find.byKey(const Key('kyc_consent_checkbox')));
-    await tester.tap(find.byKey(const Key('kyc_consent_checkbox')));
-    await tester.pumpAndSettle();
+    // Step 2: Digital KYC — collapsed Screen 1 -> Camera scan -> Verified identity reuse
+    expect(find.text('Digital KYC'), findsWidgets);
     await _scrollTo(tester, find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
     await tester.tap(find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
     await tester.pumpAndSettle();
@@ -364,9 +353,6 @@ void main() {
     await tester.tap(find.widgetWithText(GBPrimaryButton, 'Confirm Store Location'));
     await tester.pumpAndSettle();
 
-    await _scrollTo(tester, find.byKey(const Key('kyc_consent_checkbox')));
-    await tester.tap(find.byKey(const Key('kyc_consent_checkbox')));
-    await tester.pumpAndSettle();
     await _scrollTo(tester, find.byKey(const Key('btn_upload_aadhaar_file')));
     await tester.tap(find.byKey(const Key('btn_upload_aadhaar_file')));
     await tester.pumpAndSettle();

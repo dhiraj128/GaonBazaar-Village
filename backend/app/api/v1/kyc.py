@@ -125,7 +125,7 @@ class AadhaarQrVerifyResponse(BaseModel):
 
 class AadhaarManualSubmitRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=150, description="Full legal name as on Aadhaar card")
-    dob: str = Field(..., description="Date of birth in DD-MM-YYYY or YYYY-MM-DD format (minimum 18 years)")
+    dob: Optional[str] = Field(None, description="Optional Date of birth in DD-MM-YYYY or YYYY-MM-DD format (minimum 18 years if supplied)")
     last_4_digits: Optional[str] = Field(None, description="Optional last 4 digits of Aadhaar (never full 12 digits)")
     aadhaar_front_base64: str = Field(..., description="Base64 encoded Aadhaar front photo or PDF")
     aadhaar_front_file_name: Optional[str] = Field("aadhaar_front.jpg")
@@ -140,13 +140,14 @@ class AadhaarManualSubmitRequest(BaseModel):
 class AadhaarManualSubmitResponse(BaseModel):
     submitted: bool
     status: str
+    status_code: str = "DOCUMENTS_UPLOADED_PENDING_REVIEW"
     kyc_status: str
     verification_method: str
     digital_signature_verified: bool
     manual_review_submitted: bool
     name: str
-    dob: str
-    age_years: int
+    dob: str = ""
+    age_years: Optional[int] = None
     masked_aadhaar: Optional[str] = None
     message: str
 
@@ -573,29 +574,41 @@ async def verify_aadhaar_qr(
             if is_zip:
                 input_source = "offline_ekyc_zip"
                 share_code = (payload.share_code or payload.pdf_password or "").strip() or None
-                result = await asyncio.to_thread(
-                    parser.verify_offline_ekyc_zip_bytes,
-                    file_bytes,
-                    share_code,
-                    allow_test_identity=allow_test,
+                result = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        parser.verify_offline_ekyc_zip_bytes,
+                        file_bytes,
+                        share_code,
+                        allow_test_identity=allow_test,
+                    ),
+                    timeout=15.0,
                 )
             elif is_xml:
                 input_source = "offline_ekyc_xml"
-                result = await asyncio.to_thread(
-                    parser.verify_offline_ekyc_xml_bytes,
-                    file_bytes,
-                    allow_test_identity=allow_test,
+                result = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        parser.verify_offline_ekyc_xml_bytes,
+                        file_bytes,
+                        allow_test_identity=allow_test,
+                    ),
+                    timeout=15.0,
                 )
             elif is_pdf:
                 qr_string = (
-                    await asyncio.to_thread(
-                        extract_qr_from_pdf_bytes, file_bytes, payload.pdf_password
+                    await asyncio.wait_for(
+                        asyncio.to_thread(
+                            extract_qr_from_pdf_bytes, file_bytes, payload.pdf_password
+                        ),
+                        timeout=15.0,
                     )
                     or ""
                 )
             else:
                 qr_string = (
-                    await asyncio.to_thread(extract_qr_from_image_bytes, file_bytes)
+                    await asyncio.wait_for(
+                        asyncio.to_thread(extract_qr_from_image_bytes, file_bytes),
+                        timeout=15.0,
+                    )
                     or ""
                 )
 
@@ -608,7 +621,19 @@ async def verify_aadhaar_qr(
             del file_bytes
         except HTTPException:
             raise
+        except asyncio.TimeoutError:
+            logger.warning("Aadhaar QR stage=extract source=file_upload reason=timeout")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="QR_EXTRACT_TIMEOUT: Reading the uploaded file took too long. Please try a smaller clear QR image or upload Aadhaar manually.",
+            )
         except EncryptedPdfError:
+            if (payload.pdf_password or "").strip():
+                logger.info("Aadhaar QR stage=extract source=file_upload file_type=pdf reason=invalid_pdf_password")
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="INVALID_PDF_PASSWORD: The PDF password entered is incorrect. Enter the first 4 UPPERCASE letters of your name followed by your birth year."
+                )
             logger.info("Aadhaar QR stage=extract source=file_upload file_type=pdf reason=pdf_password_required")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -826,21 +851,28 @@ async def submit_manual_aadhaar_documents(
     if len(clean_name) < 2:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please enter your full legal name as printed on your Aadhaar card.",
+            detail="MISSING_REQUIRED_FIELDS: Please enter your full legal name as printed on your Aadhaar card.",
         )
 
-    _, _, canonical_dob = parse_aadhaar_dob(payload.dob)
-    adult_ok, age_years, age_reason = is_adult_from_dob(payload.dob, require_dob=True)
-    if not adult_ok or age_years is None or canonical_dob is None:
-        if age_reason in ("age_under_18", "age_unconfirmed_minor"):
+    canonical_dob = ""
+    age_years: Optional[int] = None
+    age_verified_flag = False
+    raw_dob = (payload.dob or "").strip()
+    if raw_dob:
+        _, _, parsed_dob = parse_aadhaar_dob(raw_dob)
+        adult_ok, age_years, age_reason = is_adult_from_dob(raw_dob, require_dob=True)
+        if not adult_ok or age_years is None or parsed_dob is None:
+            if age_reason in ("age_under_18", "age_unconfirmed_minor"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="AGE_UNDER_18: You must be at least 18 years old to register as a Partner with Apna GaonBazaar.",
+                )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="AGE_UNDER_18: You must be at least 18 years old to register as a Partner with Apna GaonBazaar.",
+                detail="INVALID_DOB: Please enter a valid full Date of Birth (DD-MM-YYYY).",
             )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="INVALID_DOB: Please enter a valid full Date of Birth (DD-MM-YYYY).",
-        )
+        canonical_dob = parsed_dob
+        age_verified_flag = True
 
     clean_last4: Optional[str] = None
     if payload.last_4_digits and payload.last_4_digits.strip():
@@ -855,61 +887,77 @@ async def submit_manual_aadhaar_documents(
 
     def _decode_doc_b64(raw_val: str) -> bytes:
         text_val = (raw_val or "").strip()
+        if not text_val:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="MISSING_REQUIRED_FIELDS: Please upload both Aadhaar Front and Back photos.",
+            )
         if "," in text_val:
             text_val = text_val.split(",", 1)[1]
         if len(text_val) > 12 * 1024 * 1024:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded Aadhaar document exceeds maximum size (8 MB).",
+                detail="FILE_TOO_LARGE: Uploaded Aadhaar document exceeds maximum size (8 MB).",
             )
         try:
-            return base64.b64decode(text_val, validate=True)
+            decoded = base64.b64decode(text_val, validate=True)
         except Exception:
             try:
-                return base64.b64decode(text_val)
+                decoded = base64.b64decode(text_val)
             except Exception as exc:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Invalid uploaded document encoding.",
+                    detail="UNSUPPORTED_FILE_TYPE: Invalid uploaded document encoding.",
                 ) from exc
+        if len(decoded) > 8 * 1024 * 1024:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="FILE_TOO_LARGE: Uploaded Aadhaar document exceeds maximum size (8 MB).",
+            )
+        return decoded
+
+    def _detect_safe_mime(raw_bytes: bytes, file_name: Optional[str]) -> Optional[str]:
+        if raw_bytes.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg"
+        if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if raw_bytes.startswith(b"RIFF") and len(raw_bytes) >= 12 and raw_bytes[8:12] == b"WEBP":
+            return "image/webp"
+        if raw_bytes.startswith(b"%PDF"):
+            return "application/pdf"
+        fn = (file_name or "").lower()
+        if fn.endswith((".jpg", ".jpeg", ".png", ".webp", ".pdf")) and len(raw_bytes) > 64:
+            return None
+        return None
 
     front_bytes = _decode_doc_b64(payload.aadhaar_front_base64)
     back_bytes = _decode_doc_b64(payload.aadhaar_back_base64)
     selfie_bytes = _decode_doc_b64(payload.selfie_base64) if (payload.selfie_base64 and payload.selfie_base64.strip()) else None
 
-    try:
-        front_data_url = await asyncio.to_thread(
-            sanitize_kyc_document_to_jpeg_data_url,
-            front_bytes,
-            file_name=payload.aadhaar_front_file_name,
+    front_mime = _detect_safe_mime(front_bytes, payload.aadhaar_front_file_name)
+    back_mime = _detect_safe_mime(back_bytes, payload.aadhaar_back_file_name)
+    if front_mime is None or back_mime is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="UNSUPPORTED_FILE_TYPE: Please upload valid JPG, PNG, WEBP images or PDF files for Aadhaar Front and Back.",
         )
-        back_data_url = await asyncio.to_thread(
-            sanitize_kyc_document_to_jpeg_data_url,
-            back_bytes,
-            file_name=payload.aadhaar_back_file_name,
-        )
-        selfie_data_url = (
-            await asyncio.to_thread(
-                sanitize_kyc_document_to_jpeg_data_url,
-                selfie_bytes,
-                file_name=payload.selfie_file_name,
-            )
-            if selfie_bytes
-            else None
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    finally:
-        del front_bytes, back_bytes
-        if selfie_bytes is not None:
-            del selfie_bytes
 
+    def _fallback_data_url(raw_bytes: bytes, mime: str) -> str:
+        return f"data:{mime};base64,{base64.b64encode(raw_bytes).decode('ascii')}"
+
+    # Save raw submission record FIRST so automated processing/verification errors can NEVER return HTTP 500.
     now_iso = datetime.now(timezone.utc).isoformat()
-    manual_metadata = {
+    front_data_url = _fallback_data_url(front_bytes, front_mime)
+    back_data_url = _fallback_data_url(back_bytes, back_mime)
+    selfie_mime = _detect_safe_mime(selfie_bytes, payload.selfie_file_name) if selfie_bytes else None
+    selfie_data_url = _fallback_data_url(selfie_bytes, selfie_mime) if (selfie_bytes and selfie_mime) else None
+    status_code_out = "DOCUMENTS_UPLOADED_PENDING_REVIEW"
+
+    manual_metadata: Dict[str, Any] = {
         "name": clean_name,
         "dob": canonical_dob,
         "age_years": age_years,
-        "age_verified_18_plus": True,
+        "age_verified_18_plus": age_verified_flag,
         "last_4_digits": clean_last4,
         "verification_method": "MANUAL_DOCUMENT_UPLOAD",
         "digital_signature_verified": False,
@@ -917,23 +965,13 @@ async def submit_manual_aadhaar_documents(
         "submitted_at": now_iso,
         "consent_timestamp": now_iso,
         "approval_status": "PENDING_ADMIN_APPROVAL",
+        "auto_verification_status": "PENDING_MANUAL_REVIEW",
         "manual_documents": {
             "aadhaar_front_data_url": front_data_url,
             "aadhaar_back_data_url": back_data_url,
             "selfie_data_url": selfie_data_url,
         },
     }
-
-    supabase_meta = {k: v for k, v in manual_metadata.items() if k != "manual_documents"}
-    supabase_updates: Dict[str, Any] = {
-        "kyc_status": "manual_review_pending",
-        "aadhaar_data": supabase_meta,
-    }
-    if masked_aadhaar:
-        supabase_updates["aadhaar_number"] = masked_aadhaar
-    if local_user and (not local_user.name or local_user.name.strip().lower() in ("vendor", "runner", "partner", "customer", "new partner")):
-        supabase_updates["name"] = clean_name
-    await update_supabase_user(user_id, supabase_updates)
 
     if local_user:
         local_user.kyc_status = "manual_review_pending"
@@ -945,9 +983,86 @@ async def submit_manual_aadhaar_documents(
             local_user.name = clean_name
         await db.commit()
 
+    # Run bounded image sanitization / normalization safely; never fail upload with HTTP 500.
+    try:
+        sanitized_front = await asyncio.wait_for(
+            asyncio.to_thread(
+                sanitize_kyc_document_to_jpeg_data_url,
+                front_bytes,
+                file_name=payload.aadhaar_front_file_name,
+            ),
+            timeout=8.0,
+        )
+        sanitized_back = await asyncio.wait_for(
+            asyncio.to_thread(
+                sanitize_kyc_document_to_jpeg_data_url,
+                back_bytes,
+                file_name=payload.aadhaar_back_file_name,
+            ),
+            timeout=8.0,
+        )
+        sanitized_selfie = (
+            await asyncio.wait_for(
+                asyncio.to_thread(
+                    sanitize_kyc_document_to_jpeg_data_url,
+                    selfie_bytes,
+                    file_name=payload.selfie_file_name,
+                ),
+                timeout=8.0,
+            )
+            if selfie_bytes
+            else None
+        )
+        front_data_url = sanitized_front
+        back_data_url = sanitized_back
+        selfie_data_url = sanitized_selfie
+        manual_metadata = {
+            **manual_metadata,
+            "manual_documents": {
+                "aadhaar_front_data_url": front_data_url,
+                "aadhaar_back_data_url": back_data_url,
+                "selfie_data_url": selfie_data_url,
+            },
+        }
+    except asyncio.TimeoutError:
+        logger.warning("Manual KYC auto-processing timed out for user=%s; kept pending manual review", user_id)
+        status_code_out = "AUTO_VERIFY_TIMEOUT_PENDING_MANUAL"
+        manual_metadata = {**manual_metadata, "auto_verification_status": "TIMEOUT_PENDING_MANUAL"}
+    except Exception as exc:
+        logger.warning("Manual KYC auto-processing fallback (%s) for user=%s; kept pending manual review", type(exc).__name__, user_id)
+        status_code_out = "AUTO_VERIFY_ERROR_PENDING_MANUAL"
+        manual_metadata = {**manual_metadata, "auto_verification_status": "ERROR_PENDING_MANUAL"}
+    finally:
+        del front_bytes, back_bytes
+        if selfie_bytes is not None:
+            del selfie_bytes
+
+    if local_user:
+        local_user.aadhaar_data = manual_metadata
+        try:
+            await db.commit()
+        except Exception as exc:
+            logger.warning("Manual KYC metadata update warning for user=%s: %s", user_id, type(exc).__name__)
+            await db.rollback()
+
+    supabase_meta = {k: v for k, v in manual_metadata.items() if k != "manual_documents"}
+    supabase_updates: Dict[str, Any] = {
+        "kyc_status": "manual_review_pending",
+        "aadhaar_data": supabase_meta,
+    }
+    if masked_aadhaar:
+        supabase_updates["aadhaar_number"] = masked_aadhaar
+    if local_user and (not local_user.name or local_user.name.strip().lower() in ("vendor", "runner", "partner", "customer", "new partner")):
+        supabase_updates["name"] = clean_name
+    try:
+        await update_supabase_user(user_id, supabase_updates)
+    except Exception as exc:
+        logger.warning("Supabase sync skipped during manual KYC submit: %s", type(exc).__name__)
+
     return AadhaarManualSubmitResponse(
         submitted=True,
         status="MANUAL_REVIEW_PENDING",
+        status_code=status_code_out,
         kyc_status="manual_review_pending",
         verification_method="MANUAL_DOCUMENT_UPLOAD",
         digital_signature_verified=False,
@@ -956,7 +1071,7 @@ async def submit_manual_aadhaar_documents(
         dob=canonical_dob,
         age_years=age_years,
         masked_aadhaar=masked_aadhaar,
-        message="Aadhaar documents submitted for Super Admin manual review.",
+        message="Documents uploaded! Verification is in progress.",
     )
 
 

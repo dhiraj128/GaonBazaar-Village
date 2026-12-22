@@ -317,12 +317,9 @@ void main() {
       await tester.tap(find.widgetWithText(GBPrimaryButton, 'Confirm Delivery Area'));
       await tester.pumpAndSettle();
 
-      // Step 2: Aadhaar Secure QR — No front/back/selfie substitutes
-      expect(find.text('Verify Your Identity'), findsOneWidget);
+      // Step 2: Digital KYC — collapsed Screen 1
+      expect(find.text('Digital KYC'), findsWidgets);
       expect(find.textContaining('Selfie'), findsNothing);
-      await _scrollTo(tester, find.byKey(const Key('kyc_consent_checkbox')));
-      await tester.tap(find.byKey(const Key('kyc_consent_checkbox')));
-      await tester.pumpAndSettle();
       await _scrollTo(tester, find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
       await tester.tap(find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
       await tester.pumpAndSettle();
@@ -547,9 +544,6 @@ void main() {
       await tester.pumpAndSettle();
 
       // Step 2: Aadhaar QR
-      await _scrollTo(tester, find.byKey(const Key('kyc_consent_checkbox')));
-      await tester.tap(find.byKey(const Key('kyc_consent_checkbox')));
-      await tester.pumpAndSettle();
       await _scrollTo(tester, find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
       await tester.tap(find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
       await tester.pumpAndSettle();
