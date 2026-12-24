@@ -940,6 +940,34 @@ async def create_order(
 
     await db.refresh(order)
 
+    inline_rzp = None
+    if order.payment_method == "ONLINE" and not is_rev:
+        from app.api.v1.payments import create_razorpay_order_inline_for_new_order, is_razorpay_configured
+        if is_razorpay_configured():
+            amount_paise = int(round(float(totals["total_amount"]) * 100))
+            inline_rzp = await create_razorpay_order_inline_for_new_order(
+                order_id=order.id,
+                amount_paise=amount_paise,
+                payment_submethod=order.payment_submethod,
+                customer_id_existing=getattr(cust_user, "razorpay_customer_id", None),
+                customer_name=getattr(cust_user, "name", None) or "Customer",
+                customer_phone=getattr(cust_user, "phone", None) or "",
+                customer_email=getattr(cust_user, "email", None),
+            )
+            if inline_rzp and inline_rzp.get("razorpay_order_id"):
+                await db.execute(
+                    update(Order)
+                    .where(Order.id == order.id)
+                    .values(payment_order_id=inline_rzp["razorpay_order_id"])
+                )
+                if inline_rzp.get("new_razorpay_customer_id"):
+                    await db.execute(
+                        update(User)
+                        .where(User.id == customer_id, User.razorpay_customer_id.is_(None))
+                        .values(razorpay_customer_id=inline_rzp["new_razorpay_customer_id"])
+                    )
+                await db.commit()
+
     # Notify vendor / dispatch ONLY once an order is confirmed (COD on placement; ONLINE upon verified capture)
     if order.payment_method == "COD":
         try:
@@ -957,8 +985,15 @@ async def create_order(
             })
         except Exception:
             pass
-    
-    return await _format_order_response(order.id, db, current_user_id=customer_id, role="customer")
+
+    resp = await _format_order_response(order.id, db, current_user_id=customer_id, role="customer")
+    if resp and inline_rzp:
+        resp.razorpay_order_id = inline_rzp.get("razorpay_order_id")
+        resp.razorpay_key_id = inline_rzp.get("razorpay_key_id")
+        resp.razorpay_amount_paise = inline_rzp.get("razorpay_amount_paise")
+        resp.razorpay_currency = inline_rzp.get("razorpay_currency")
+        resp.razorpay_customer_id = inline_rzp.get("razorpay_customer_id")
+    return resp
 
 @router.get("/orders", response_model=List[OrderResponse])
 async def list_customer_orders(

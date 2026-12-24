@@ -81,7 +81,7 @@ async def test_unpaid_online_order_isolated_until_verified_paid():
         assert all(o["id"] != order_id for o in c_orders_after_fail)
 
         # 4. Complete genuine payment signature verification -> NOW activates across workflows
-        rzp_oid = f"order_prod_rep_{order_id[:8]}"
+        rzp_oid = order.get("razorpay_order_id") or f"order_prod_rep_{order_id[:8]}"
         rzp_pid = f"pay_prod_rep_{order_id[:8]}"
         sig = hmac.new(
             settings.RAZORPAY_KEY_SECRET.encode("utf-8"),

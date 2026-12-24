@@ -130,7 +130,7 @@ async def test_async_razorpay_httpx_path_customer_retry_and_error_surface(monkey
                 {
                     "id": "pay_auth_1",
                     "order_id": "order_httpx_ok_1",
-                    "amount": json_body["amount"] if json_body else calls[1][2]["amount"],
+                    "amount": expected_paise,
                     "currency": "INR",
                     "status": "authorized",
                     "method": "upi",
@@ -237,5 +237,89 @@ async def test_async_razorpay_httpx_path_customer_retry_and_error_surface(monkey
             r_to = await client.post("/api/v1/payments/razorpay/order", headers=headers, json={"order_id": oid2})
             assert r_to.status_code == 503
             assert "timed out" in r_to.json()["detail"].lower()
+        finally:
+            settings.TESTING = orig_testing
+
+
+@pytest.mark.asyncio
+async def test_upi_order_creation_returns_inline_razorpay_order_and_skips_customers(monkeypatch):
+    """Single-trip POST /api/v1/orders for UPI_GPAY returns razorpay_* inline and skips POST /customers."""
+    import app.api.v1.payments as pay_mod
+
+    orig_testing = settings.TESTING
+    calls = []
+
+    class FakeResp:
+        def __init__(self, status_code, body, req_id="req_inline_1"):
+            self.status_code = status_code
+            self._body = body
+            self.headers = {"x-razorpay-request-id": req_id}
+            self.text = json.dumps(body)
+
+        def json(self):
+            return self._body
+
+    async def fake_http(method, path, *, json_body=None, params=None, timeout=None):
+        calls.append((method, path, dict(json_body) if json_body else None))
+        if method == "POST" and path == "/customers":
+            raise AssertionError("UPI_GPAY inline order creation must skip POST /customers")
+        if method == "POST" and path == "/orders":
+            return FakeResp(200, {"id": "order_inline_upi_1", "amount": json_body["amount"], "currency": "INR"})
+        return FakeResp(200, {"items": []})
+
+    monkeypatch.setattr(pay_mod, "_razorpay_http_request", fake_http)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = await issue_and_verify_test_token(client, "9812345603", "customer", "Inline UPI Cust")
+        created_addr = await client.post(
+            "/api/v1/addresses",
+            headers=headers,
+            json={
+                "recipient_name": "Inline UPI Cust",
+                "phone": "9812345603",
+                "village": "Chatursi",
+                "landmark": "Near Pond",
+                "latitude": 26.2320,
+                "longitude": 85.3620,
+                "is_default": True,
+            },
+        )
+        addr_id = created_addr.json()["id"]
+        prod_id = (await client.get("/api/v1/stores/str_01/products")).json()[0]["id"]
+
+        try:
+            settings.TESTING = False
+            res = await client.post(
+                "/api/v1/orders",
+                headers=headers,
+                json={
+                    "store_id": "str_01",
+                    "delivery_address_id": addr_id,
+                    "payment_method": "UPI_GPAY",
+                    "items": [{"product_id": prod_id, "quantity": 1}],
+                },
+            )
+            assert res.status_code == 201, res.text
+            data = res.json()
+            expected_paise = int(round(data["total_amount"] * 100))
+            assert data["razorpay_order_id"] == "order_inline_upi_1"
+            assert data["payment_order_id"] == "order_inline_upi_1"
+            assert data["razorpay_key_id"] == settings.RESOLVED_RAZORPAY_KEY_ID
+            assert data["razorpay_amount_paise"] == expected_paise
+            assert data["razorpay_currency"] == "INR"
+            assert data["razorpay_customer_id"] is None
+            assert calls == [
+                (
+                    "POST",
+                    "/orders",
+                    {
+                        "amount": expected_paise,
+                        "currency": "INR",
+                        "receipt": f"rcpt_{data['id'][:8]}",
+                        "payment_capture": 1,
+                        "notes": {"order_id": data["id"]},
+                    },
+                )
+            ]
         finally:
             settings.TESTING = orig_testing

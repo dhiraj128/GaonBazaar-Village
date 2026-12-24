@@ -110,6 +110,11 @@ class OrderResponse(BaseModel):
     active_return_status: Optional[str] = None
     held_vendor_amount: Optional[float] = 0.0
     payment_order_id: Optional[str] = None
+    razorpay_order_id: Optional[str] = None
+    razorpay_key_id: Optional[str] = None
+    razorpay_amount_paise: Optional[int] = None
+    razorpay_currency: Optional[str] = None
+    razorpay_customer_id: Optional[str] = None
     transaction_id: Optional[str] = None
     vendor_processing_deduction: Optional[float] = 0.0
     vendor_processing_gst: Optional[float] = 0.0

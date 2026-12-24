@@ -238,7 +238,7 @@ async def test_razorpay_verify_security_and_idor():
         c2_headers = await issue_and_verify_test_token(client, "9100000088", "customer")
 
         # Customer B tries to verify Customer A's order -> MUST return 403 FORBIDDEN
-        test_rzp_order_id = "order_rzp_sec_01"
+        test_rzp_order_id = order_res.json().get("razorpay_order_id") or "order_rzp_sec_01"
         test_rzp_pay_id = "pay_rzp_sec_01"
         sig = hmac.new(
             settings.RAZORPAY_KEY_SECRET.encode("utf-8"),

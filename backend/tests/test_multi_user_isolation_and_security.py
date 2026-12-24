@@ -417,16 +417,17 @@ async def test_payment_security_and_duplicate_refund_prevention():
         assert order["platform_fee"] == 3.00
 
         # 1. Tampered signature on verify -> 400 Bad Request
+        expected_rzp_oid = order.get("razorpay_order_id") or "order_mock123"
         verify_tamper = await client.post("/api/v1/payments/razorpay/verify", headers=cust, json={
             "order_id": order_id,
-            "razorpay_order_id": "order_mock123",
+            "razorpay_order_id": expected_rzp_oid,
             "razorpay_payment_id": "pay_mock123",
             "razorpay_signature": "tampered_hex_string_that_does_not_match"
         })
         assert verify_tamper.status_code == 400
 
         # 2. Genuine HMAC-SHA256 signature calculation succeeds
-        msg = f"order_mock123|pay_mock123"
+        msg = f"{expected_rzp_oid}|pay_mock123"
         valid_sig = hmac.new(
             settings.RAZORPAY_KEY_SECRET.encode("utf-8"),
             msg.encode("utf-8"),
@@ -435,7 +436,7 @@ async def test_payment_security_and_duplicate_refund_prevention():
 
         verify_valid = await client.post("/api/v1/payments/razorpay/verify", headers=cust, json={
             "order_id": order_id,
-            "razorpay_order_id": "order_mock123",
+            "razorpay_order_id": expected_rzp_oid,
             "razorpay_payment_id": "pay_mock123",
             "razorpay_signature": valid_sig
         })
@@ -445,7 +446,7 @@ async def test_payment_security_and_duplicate_refund_prevention():
         # 3. Idempotent re-verification returns existing success
         verify_repeat = await client.post("/api/v1/payments/razorpay/verify", headers=cust, json={
             "order_id": order_id,
-            "razorpay_order_id": "order_mock123",
+            "razorpay_order_id": expected_rzp_oid,
             "razorpay_payment_id": "pay_mock123",
             "razorpay_signature": valid_sig
         })

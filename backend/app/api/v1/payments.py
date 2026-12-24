@@ -315,6 +315,85 @@ async def fetch_razorpay_order_payments(razorpay_order_id: str, *, timeout_read:
     return {}
 
 
+async def create_razorpay_order_inline_for_new_order(
+    *,
+    order_id: str,
+    amount_paise: int,
+    payment_submethod: Optional[str] = None,
+    customer_id_existing: Optional[str] = None,
+    customer_name: str = "Customer",
+    customer_phone: str = "",
+    customer_email: Optional[str] = None,
+) -> Optional[dict]:
+    """Creates a Razorpay order inline for a brand-new ONLINE order without holding a DB session.
+    Skips Razorpay /v1/customers creation for one-time UPI orders to eliminate an extra RTT."""
+    if not is_razorpay_configured() or amount_paise <= 0:
+        return None
+    sub_u = (payment_submethod or "").strip().upper()
+    is_upi_only = sub_u == "UPI" or sub_u.startswith("UPI_")
+    rzp_cust_id = None if is_upi_only else customer_id_existing
+    new_rzp_cust_id: Optional[str] = None
+    if not is_upi_only and not rzp_cust_id and not settings.TESTING:
+        rzp_cust_id, _ = await _create_razorpay_customer_remote(
+            name=customer_name,
+            phone=customer_phone,
+            email=customer_email,
+        )
+        new_rzp_cust_id = rzp_cust_id
+
+    order_payload: Dict[str, Any] = {
+        "amount": amount_paise,
+        "currency": "INR",
+        "receipt": f"rcpt_{order_id[:8]}",
+        "payment_capture": 1,
+        "notes": {"order_id": order_id},
+    }
+    if rzp_cust_id:
+        order_payload["customer_id"] = rzp_cust_id
+
+    rzp_req_id = "-"
+    if settings.TESTING and _get_razorpay_sdk():
+        try:
+            client = get_razorpay_client()
+            rzp_order = await asyncio.to_thread(client.order.create, order_payload)
+            rzp_order_id = rzp_order.get("id")
+        except Exception as exc:
+            logger.warning("[Razorpay] inline SDK test order.create failed order_id=%s err=%s", order_id, exc)
+            return None
+    else:
+        try:
+            resp = await _razorpay_http_request("POST", "/orders", json_body=order_payload)
+            if resp.status_code == 400 and "customer_id" in order_payload:
+                _ec, err_desc, rzp_req_id = _extract_razorpay_error_info(resp)
+                if "customer" in err_desc.lower():
+                    order_payload.pop("customer_id", None)
+                    rzp_cust_id = None
+                    new_rzp_cust_id = None
+                    resp = await _razorpay_http_request("POST", "/orders", json_body=order_payload)
+            if resp.status_code != 200:
+                return None
+            rzp_req_id = resp.headers.get("x-razorpay-request-id") or resp.headers.get("request-id") or "-"
+            rzp_order_id = resp.json().get("id")
+        except Exception as exc:
+            logger.warning("[Razorpay] inline order.create skipped order_id=%s err=%s", order_id, type(exc).__name__)
+            return None
+
+    if not rzp_order_id:
+        return None
+    logger.info(
+        "[Razorpay] inline order.create ok order_id=%s rzp_order_id=%s amount_paise=%d upi_fast=%s req_id=%s",
+        order_id, rzp_order_id, amount_paise, is_upi_only, rzp_req_id,
+    )
+    return {
+        "razorpay_order_id": rzp_order_id,
+        "razorpay_key_id": settings.RESOLVED_RAZORPAY_KEY_ID,
+        "razorpay_amount_paise": amount_paise,
+        "razorpay_currency": "INR",
+        "razorpay_customer_id": rzp_cust_id,
+        "new_razorpay_customer_id": new_rzp_cust_id,
+    }
+
+
 def get_razorpay_client():
     sdk = _get_razorpay_sdk()
     if not sdk:
@@ -870,9 +949,11 @@ async def create_razorpay_order(
 
     ord_id = order.id
     ord_customer_id = order.customer_id
+    ord_submethod_u = (getattr(order, "payment_submethod", None) or "").strip().upper()
+    is_upi_order = ord_submethod_u == "UPI" or ord_submethod_u.startswith("UPI_")
     prior_rzp_order_id = order.payment_order_id
     cust_for_rzp = None
-    if ord_customer_id:
+    if ord_customer_id and not is_upi_order:
         cust_for_rzp = (await db.execute(select(User).where(User.id == ord_customer_id))).scalars().first()
     existing_rzp_cust_id = getattr(cust_for_rzp, "razorpay_customer_id", None) if cust_for_rzp else None
     cust_name_snap = (getattr(cust_for_rzp, "name", None) or "Customer") if cust_for_rzp else "Customer"
