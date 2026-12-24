@@ -1,15 +1,20 @@
 import asyncio
 import hashlib
 import json
+import logging
 import random
+import time
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, status
-from sqlalchemy import and_, case, update
+from sqlalchemy import and_, case, literal, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, joinedload, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
+
+logger = logging.getLogger(__name__)
 from app.db.session import get_db
 from pydantic import BaseModel
 from app.models.base import (
@@ -494,10 +499,50 @@ async def create_order(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
+    t_start = time.perf_counter()
     customer_id = payload.get("sub")
-    cust_user = (await db.execute(select(User).where(User.id == customer_id))).scalars().first()
-    if not cust_user:
+    if not data.items or len(data.items) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cart cannot be empty. Please add items to your cart."
+        )
+
+    idem_key = _normalize_idempotency_key(x_idempotency_key or getattr(data, "idempotency_key", None))
+
+    # Single combined round-trip fetching User, Store, Store.owner, Address, and optional Idempotency row.
+    owner_alias = aliased(User)
+    pre_stmt = (
+        select(User, Store, owner_alias, Address, OrderIdempotencyKey)
+        .select_from(User)
+        .outerjoin(Store, Store.id == data.store_id)
+        .outerjoin(owner_alias, owner_alias.id == Store.owner_id)
+        .outerjoin(
+            Address,
+            and_(
+                Address.id == data.delivery_address_id,
+                Address.user_id == customer_id,
+                Address.is_deleted == False,
+            ),
+        )
+        .outerjoin(
+            OrderIdempotencyKey,
+            and_(
+                OrderIdempotencyKey.customer_id == customer_id,
+                OrderIdempotencyKey.idempotency_key == (idem_key or ""),
+                literal(bool(idem_key)),
+            ),
+        )
+        .where(User.id == customer_id)
+    )
+    pre_row = (await db.execute(pre_stmt)).first()
+    if not pre_row or not pre_row[0]:
         raise HTTPException(status_code=404, detail="Customer account not found")
+
+    cust_user, store, store_owner, address, existing_idem = pre_row
+    if store is not None:
+        set_committed_value(store, "owner", store_owner)
+    t_pre_ms = (time.perf_counter() - t_start) * 1000.0
+
     await expire_old_cancel_warnings(db, cust_user)
     blocked, _r_type, r_reason = is_user_ordering_blocked(cust_user)
     if blocked:
@@ -506,30 +551,12 @@ async def create_order(
             detail=f"ACCOUNT_ORDERING_RESTRICTED: {r_reason or 'New order placement is restricted pending Admin review. Existing orders, refunds, and support remain accessible.'}",
         )
 
-    idem_key = _normalize_idempotency_key(x_idempotency_key or getattr(data, "idempotency_key", None))
-    if idem_key:
-        existing_idem = (
-            await db.execute(
-                select(OrderIdempotencyKey).where(
-                    OrderIdempotencyKey.customer_id == customer_id,
-                    OrderIdempotencyKey.idempotency_key == idem_key,
-                )
-            )
-        ).scalars().first()
-        if existing_idem:
-            existing_resp = await _format_order_response(existing_idem.order_id, db, current_user_id=customer_id, role="customer")
-            if existing_resp:
-                return existing_resp
+    if idem_key and existing_idem:
+        existing_resp = await _format_order_response(existing_idem.order_id, db, current_user_id=customer_id, role="customer")
+        if existing_resp:
+            return existing_resp
 
-    if not data.items or len(data.items) == 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cart cannot be empty. Please add items to your cart."
-        )
-    
     # Verify Store and enforce sandbox / pilot cohort boundaries
-    s_res = await db.execute(select(Store).options(selectinload(Store.owner)).where(Store.id == data.store_id))
-    store = s_res.scalars().first()
     is_rev = is_reviewer_payload(payload)
     viewer_is_pilot = is_pilot_payload(payload) or is_pilot_record(cust_user)
     if (
@@ -547,7 +574,7 @@ async def create_order(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Store is pending administrative approval and cannot accept orders yet.",
         )
-    if store.owner is not None and not store.owner.is_active:
+    if store_owner is not None and not store_owner.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Store account is currently suspended.",
@@ -557,20 +584,11 @@ async def create_order(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Store is currently closed/offline and not accepting orders right now.",
         )
-        
-    # Verify Address (exclude soft-deleted addresses for new orders)
-    a_res = await db.execute(
-        select(Address).where(
-            Address.id == data.delivery_address_id,
-            Address.user_id == customer_id,
-            Address.is_deleted == False,
-        )
-    )
-    address = a_res.scalars().first()
+
     if not address:
         raise HTTPException(status_code=404, detail="Delivery address not found")
-        
-    # Check service radius distance limit (road-route distance with Haversine fallback; store-specific or default radius)
+
+    # Check service radius distance limit (pure-Python Haversine — 0 ms)
     if not has_valid_coordinates(store.latitude, store.longitude) or not has_valid_coordinates(address.latitude, address.longitude):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -590,16 +608,35 @@ async def create_order(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Out of delivery area. We currently deliver within {max_km_label} km of the store."
         )
-        
-    # Calculate prices and items
+
+    # Batch-fetch ALL StoreProduct rows + global_item in ONE query instead of 2*N sequential queries.
+    req_pids = list({itm.product_id for itm in data.items})
+    t_items_start = time.perf_counter()
+    prod_rows = (
+        await db.execute(
+            select(StoreProduct)
+            .options(joinedload(StoreProduct.global_item))
+            .where(
+                StoreProduct.store_id == data.store_id,
+                or_(StoreProduct.id.in_(req_pids), StoreProduct.global_product_id.in_(req_pids)),
+            )
+        )
+    ).scalars().unique().all()
+    prod_by_key = {}
+    for p in prod_rows:
+        if p.global_product_id and p.global_product_id not in prod_by_key:
+            prod_by_key[p.global_product_id] = p
+    for p in prod_rows:
+        prod_by_key[p.id] = p
+
+    # Calculate prices, validate stock, and prepare atomic stock UPDATE statements.
     subtotal = 0.0
     order_items_to_create = []
-    
+    stock_updates = []
+    staged_variants_by_pid = {}
+
     for itm in data.items:
-        p_res = await db.execute(
-            select(StoreProduct).options(selectinload(StoreProduct.global_item)).where(((StoreProduct.id == itm.product_id) | (StoreProduct.global_product_id == itm.product_id)), StoreProduct.store_id == data.store_id)
-        )
-        prod = p_res.scalars().first()
+        prod = prod_by_key.get(itm.product_id)
         if not prod:
             raise HTTPException(status_code=400, detail=f"Product {itm.product_id} unavailable in selected store")
         prod_approval = str(getattr(prod, "approval_status", "approved") or "approved").strip().lower()
@@ -627,6 +664,7 @@ async def create_order(
         prod_label = prod.custom_name_en or prod.id
         sel_var = opt["selected_variant"]
         if sel_var is not None and sel_var.get("stock_quantity") is not None:
+            expected_variants_json = staged_variants_by_pid.get(prod.id, prod.variants_json)
             updated_variants = []
             for v in opt["variants"]:
                 vc = dict(v)
@@ -635,6 +673,7 @@ async def create_order(
                     vc["stock_quantity"] = rem
                     vc["in_stock"] = rem > 0
                 updated_variants.append(vc)
+            next_variants_json = json.dumps(updated_variants, ensure_ascii=False)
             total_v_qty = sum(int(v.get("stock_quantity") or 0) for v in updated_variants if v.get("stock_quantity") is not None)
             any_v_in_stock = any(bool(v.get("in_stock", True)) for v in updated_variants)
             stmt_stock = (
@@ -643,16 +682,17 @@ async def create_order(
                     StoreProduct.id == prod.id,
                     StoreProduct.store_id == data.store_id,
                     StoreProduct.in_stock == True,
-                    StoreProduct.variants_json == prod.variants_json,
+                    StoreProduct.variants_json == expected_variants_json,
                 )
                 .values(
-                    variants_json=json.dumps(updated_variants, ensure_ascii=False),
+                    variants_json=next_variants_json,
                     stock_quantity=total_v_qty,
                     in_stock=any_v_in_stock,
                 )
             )
+            staged_variants_by_pid[prod.id] = next_variants_json
+            prod.variants_json = next_variants_json
         else:
-            # Atomic inventory decrement to prevent concurrent overselling race conditions
             stmt_stock = (
                 update(StoreProduct)
                 .where(
@@ -673,27 +713,7 @@ async def create_order(
                     )
                 )
             )
-        res_stock = await db.execute(stmt_stock)
-        if res_stock.rowcount == 0:
-            await db.rollback()
-            if idem_key:
-                await asyncio.sleep(0.05)
-                winner = (
-                    await db.execute(
-                        select(OrderIdempotencyKey).where(
-                            OrderIdempotencyKey.customer_id == customer_id,
-                            OrderIdempotencyKey.idempotency_key == idem_key,
-                        )
-                    )
-                ).scalars().first()
-                if winner:
-                    winner_resp = await _format_order_response(winner.order_id, db, current_user_id=customer_id, role="customer")
-                    if winner_resp:
-                        return winner_resp
-            raise HTTPException(
-                status_code=400,
-                detail=f"Insufficient stock for '{prod_label}'. The product has just sold out or does not have {itm.quantity} units remaining."
-            )
+        stock_updates.append((stmt_stock, prod_label, itm.quantity))
 
         name_en = prod.custom_name_en or (prod.global_item.name_en if prod.global_item else "Product")
         name_hi = prod.custom_name_hi or (prod.global_item.name_hi if prod.global_item else "उत्पाद")
@@ -720,6 +740,7 @@ async def create_order(
         }
 
         order_items_to_create.append(OrderItem(
+            id=generate_uuid(),
             product_id=prod.id,
             product_name_en=name_en,
             product_name_hi=name_hi,
@@ -745,6 +766,7 @@ async def create_order(
             return_window_hours_snapshot=ret_hours,
             pricing_rule_snapshot=json.dumps(pricing_snap, ensure_ascii=False),
         ))
+    t_items_ms = (time.perf_counter() - t_items_start) * 1000.0
 
     if subtotal <= 0:
         raise HTTPException(
@@ -824,6 +846,51 @@ async def create_order(
     )
 
     order_is_pilot = (not is_rev) and bool(viewer_is_pilot or is_pilot_record(store))
+    # Create inline Razorpay order BEFORE opening the final write transaction (keeps DB locks zero during HTTP).
+    t_rzp_ms = 0.0
+    inline_rzp = None
+    if payment_method == "ONLINE" and not is_rev:
+        from app.api.v1.payments import create_razorpay_order_inline_for_new_order, is_razorpay_configured
+        if is_razorpay_configured():
+            await db.commit()  # release read transaction cleanly (expire_on_commit=False keeps ORM rows warm)
+            t_rzp_start = time.perf_counter()
+            amount_paise = int(round(float(totals["total_amount"]) * 100))
+            inline_rzp = await create_razorpay_order_inline_for_new_order(
+                order_id=new_order_uuid,
+                amount_paise=amount_paise,
+                payment_submethod=payment_submethod,
+                customer_id_existing=getattr(cust_user, "razorpay_customer_id", None),
+                customer_name=getattr(cust_user, "name", None) or "Customer",
+                customer_phone=getattr(cust_user, "phone", None) or "",
+                customer_email=getattr(cust_user, "email", None),
+            )
+            t_rzp_ms = (time.perf_counter() - t_rzp_start) * 1000.0
+
+    # Single atomic write transaction: stock decrements + Order (+ inline payment_order_id) + items + timeline + idem + commit.
+    t_write_start = time.perf_counter()
+    for stmt_stock, prod_label, req_qty in stock_updates:
+        res_stock = await db.execute(stmt_stock)
+        if res_stock.rowcount == 0:
+            await db.rollback()
+            if idem_key:
+                await asyncio.sleep(0.05)
+                winner = (
+                    await db.execute(
+                        select(OrderIdempotencyKey).where(
+                            OrderIdempotencyKey.customer_id == customer_id,
+                            OrderIdempotencyKey.idempotency_key == idem_key,
+                        )
+                    )
+                ).scalars().first()
+                if winner:
+                    winner_resp = await _format_order_response(winner.order_id, db, current_user_id=customer_id, role="customer")
+                    if winner_resp:
+                        return winner_resp
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient stock for '{prod_label}'. The product has just sold out or does not have {req_qty} units remaining."
+            )
+
     order = Order(
         id=new_order_uuid,
         order_id=new_order_uuid,
@@ -855,6 +922,7 @@ async def create_order(
         total_amount=totals["total_amount"],
         payment_method=payment_method,
         payment_submethod=payment_submethod,
+        payment_order_id=inline_rzp.get("razorpay_order_id") if inline_rzp else None,
         razorpay_method_detail=method_meta_json,
         payment_status="PENDING",
         food_prep_status="PLACED" if is_food_order else None,
@@ -869,15 +937,12 @@ async def create_order(
         collection_mode="RAZORPAY" if payment_method == "ONLINE" else "CASH"
     )
     db.add(order)
-    await db.flush()
-
-    # Attach order items
     for oi in order_items_to_create:
         oi.order_id = order.id
-        db.add(oi)
+    db.add_all(order_items_to_create)
 
-    # Initial timeline entry
     timeline_entry = OrderTimeline(
+        id=generate_uuid(),
         order_id=order.id,
         status="PLACED",
         title="ऑर्डर दर्ज हुआ (Order Placed)",
@@ -893,6 +958,13 @@ async def create_order(
             order_id=order.id,
             created_at=now,
         ))
+
+    if inline_rzp and inline_rzp.get("new_razorpay_customer_id"):
+        await db.execute(
+            update(User)
+            .where(User.id == customer_id, User.razorpay_customer_id.is_(None))
+            .values(razorpay_customer_id=inline_rzp["new_razorpay_customer_id"])
+        )
 
     if payment_method == "COD":
         create_user_notification(
@@ -937,36 +1009,7 @@ async def create_order(
                 if winner_resp:
                     return winner_resp
         raise HTTPException(status_code=409, detail="Duplicate order submission detected")
-
-    await db.refresh(order)
-
-    inline_rzp = None
-    if order.payment_method == "ONLINE" and not is_rev:
-        from app.api.v1.payments import create_razorpay_order_inline_for_new_order, is_razorpay_configured
-        if is_razorpay_configured():
-            amount_paise = int(round(float(totals["total_amount"]) * 100))
-            inline_rzp = await create_razorpay_order_inline_for_new_order(
-                order_id=order.id,
-                amount_paise=amount_paise,
-                payment_submethod=order.payment_submethod,
-                customer_id_existing=getattr(cust_user, "razorpay_customer_id", None),
-                customer_name=getattr(cust_user, "name", None) or "Customer",
-                customer_phone=getattr(cust_user, "phone", None) or "",
-                customer_email=getattr(cust_user, "email", None),
-            )
-            if inline_rzp and inline_rzp.get("razorpay_order_id"):
-                await db.execute(
-                    update(Order)
-                    .where(Order.id == order.id)
-                    .values(payment_order_id=inline_rzp["razorpay_order_id"])
-                )
-                if inline_rzp.get("new_razorpay_customer_id"):
-                    await db.execute(
-                        update(User)
-                        .where(User.id == customer_id, User.razorpay_customer_id.is_(None))
-                        .values(razorpay_customer_id=inline_rzp["new_razorpay_customer_id"])
-                    )
-                await db.commit()
+    t_write_ms = (time.perf_counter() - t_write_start) * 1000.0
 
     # Notify vendor / dispatch ONLY once an order is confirmed (COD on placement; ONLINE upon verified capture)
     if order.payment_method == "COD":
@@ -986,13 +1029,33 @@ async def create_order(
         except Exception:
             pass
 
-    resp = await _format_order_response(order.id, db, current_user_id=customer_id, role="customer")
+    # Build OrderResponse directly from already-loaded ORM objects (ZERO post-commit SELECT queries!).
+    set_committed_value(store, "owner", store_owner)
+    set_committed_value(order, "store", store)
+    set_committed_value(order, "customer", cust_user)
+    set_committed_value(order, "delivery_address", address)
+    set_committed_value(order, "runner", None)
+    set_committed_value(order, "items", order_items_to_create)
+    set_committed_value(order, "timeline", [timeline_entry])
+    resp = _build_order_response_obj(
+        order,
+        current_user_id=customer_id,
+        role="customer",
+        held_vendor_amount=0.0,
+        latest_return_status=None,
+        now=now,
+    )
     if resp and inline_rzp:
         resp.razorpay_order_id = inline_rzp.get("razorpay_order_id")
         resp.razorpay_key_id = inline_rzp.get("razorpay_key_id")
         resp.razorpay_amount_paise = inline_rzp.get("razorpay_amount_paise")
         resp.razorpay_currency = inline_rzp.get("razorpay_currency")
         resp.razorpay_customer_id = inline_rzp.get("razorpay_customer_id")
+    t_total_ms = (time.perf_counter() - t_start) * 1000.0
+    logger.info(
+        "[OrderCreateTiming] order_id=%s method=%s items=%d pre_ms=%.0f items_ms=%.0f rzp_ms=%.0f write_ms=%.0f total_ms=%.0f inline_rzp=%s",
+        order.id, payment_submethod, len(order_items_to_create), t_pre_ms, t_items_ms, t_rzp_ms, t_write_ms, t_total_ms, bool(inline_rzp),
+    )
     return resp
 
 @router.get("/orders", response_model=List[OrderResponse])

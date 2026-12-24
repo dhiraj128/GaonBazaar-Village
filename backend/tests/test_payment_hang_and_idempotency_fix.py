@@ -323,3 +323,60 @@ async def test_upi_order_creation_returns_inline_razorpay_order_and_skips_custom
             ]
         finally:
             settings.TESTING = orig_testing
+
+
+@pytest.mark.asyncio
+async def test_payment_diagnostic_probe_s2s_upi_admin_only_and_secret_free(monkeypatch):
+    """?probe_s2s_upi=1 requires admin auth and surfaces S2S UPI status without leaking secrets or payment tokens."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        unauth = await client.get("/api/v1/payments/diagnostic?probe_s2s_upi=1")
+        assert unauth.status_code == 403
+
+        class FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, **kwargs):
+                if url.endswith("/v1/orders"):
+                    return httpx.Response(200, json={"items": []})
+                return httpx.Response(200, json={"items": []})
+
+            async def post(self, url, **kwargs):
+                if url.endswith("/v1/orders"):
+                    return httpx.Response(200, json={"id": "order_probe_1"})
+                if url.endswith("/v1/payments/create/upi"):
+                    return httpx.Response(
+                        400,
+                        headers={"x-razorpay-request-id": "req_s2s_400"},
+                        json={
+                            "error": {
+                                "code": "BAD_REQUEST_ERROR",
+                                "description": "S2S API is not enabled for this merchant",
+                                "reason": "feature_not_enabled",
+                            }
+                        },
+                    )
+                return httpx.Response(404, json={})
+
+        monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+        res = await client.get(
+            "/api/v1/payments/diagnostic?probe_s2s_upi=1",
+            headers={"X-Admin-Key": settings.ADMIN_API_KEY},
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["gateway_handshake"] == "authenticated_200"
+        probe = body["s2s_upi_probe"]
+        assert probe["supported"] is False
+        assert probe["order_create_status"] == 200
+        assert probe["http_status"] == 400
+        assert probe["error_code"] == "BAD_REQUEST_ERROR"
+        assert "not enabled" in probe["error_description"]
+        assert probe["req_id"] == "req_s2s_400"
+        assert settings.RESOLVED_RAZORPAY_KEY_SECRET not in json.dumps(body)

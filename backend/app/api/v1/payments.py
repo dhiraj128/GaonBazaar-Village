@@ -719,10 +719,11 @@ async def get_merchant_config():
 
 @router.get("/diagnostic")
 async def get_payment_gateway_diagnostic(
+    probe_s2s_upi: bool = False,
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
     authorization: Optional[str] = Header(None)
 ):
-    """Admin-only diagnostic endpoint to check gateway presence and handshake without exposing secrets."""
+    """Admin-only diagnostic endpoint to check gateway presence, handshake, and optional S2S UPI Intent support without exposing secrets."""
     import secrets
     is_authorized = False
     if x_admin_key and secrets.compare_digest(x_admin_key.strip(), settings.ADMIN_API_KEY.strip()):
@@ -750,6 +751,7 @@ async def get_payment_gateway_diagnostic(
     prefix = key_id[:8] if len(key_id) >= 8 else ("unconfigured" if not key_id else "too_short")
     gateway_handshake = "untested"
     settlements_api_status = "untested"
+    s2s_upi_probe: Optional[Dict[str, Any]] = None
     if configured:
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
@@ -769,10 +771,72 @@ async def get_payment_gateway_diagnostic(
                     gateway_handshake = "auth_failed_401"
                 else:
                     gateway_handshake = f"status_{res.status_code}"
+
+                if probe_s2s_upi:
+                    s2s_upi_probe = {"supported": False}
+                    try:
+                        probe_order_res = await client.post(
+                            "https://api.razorpay.com/v1/orders",
+                            auth=(key_id, key_secret),
+                            json={
+                                "amount": 100,
+                                "currency": "INR",
+                                "receipt": "s2s_upi_probe",
+                                "payment_capture": 0,
+                                "notes": {"purpose": "s2s_upi_intent_diagnostic"},
+                            },
+                        )
+                        s2s_upi_probe["order_create_status"] = probe_order_res.status_code
+                        if probe_order_res.status_code in (200, 201):
+                            probe_oid = probe_order_res.json().get("id")
+                            p_res = await client.post(
+                                "https://api.razorpay.com/v1/payments/create/upi",
+                                auth=(key_id, key_secret),
+                                json={
+                                    "amount": 100,
+                                    "currency": "INR",
+                                    "order_id": probe_oid,
+                                    "email": "probe@apnagaonbazaar.in",
+                                    "contact": "9999999999",
+                                    "method": "upi",
+                                    "upi": {"flow": "intent"},
+                                },
+                            )
+                            s2s_upi_probe["http_status"] = p_res.status_code
+                            s2s_upi_probe["req_id"] = p_res.headers.get("x-razorpay-request-id") or p_res.headers.get("request-id") or "-"
+                            p_body = p_res.json() if p_res.headers.get("content-type", "").startswith("application/json") else {}
+                            if isinstance(p_body, dict):
+                                s2s_upi_probe["response_keys"] = sorted(p_body.keys())
+                                raw_link = (
+                                    p_body.get("link")
+                                    or p_body.get("intent_url")
+                                    or (p_body["data"].get("link") if isinstance(p_body.get("data"), dict) else None)
+                                )
+                                if isinstance(raw_link, str) and raw_link.strip():
+                                    low_l = raw_link.strip().lower()
+                                    s2s_upi_probe["has_upi_link"] = True
+                                    s2s_upi_probe["link_scheme"] = low_l.split(":", 1)[0] + "://" if ":" in low_l else "unknown"
+                                    s2s_upi_probe["supported"] = low_l.startswith("upi://") or low_l.startswith("intent://")
+                                else:
+                                    s2s_upi_probe["has_upi_link"] = False
+                                err_obj = p_body.get("error") if isinstance(p_body.get("error"), dict) else None
+                                if err_obj:
+                                    s2s_upi_probe["error_code"] = err_obj.get("code")
+                                    s2s_upi_probe["error_description"] = err_obj.get("description")
+                                    s2s_upi_probe["error_reason"] = err_obj.get("reason")
+                            else:
+                                s2s_upi_probe["has_upi_link"] = False
+                        else:
+                            err_c, err_d, req_i = _extract_razorpay_error_info(probe_order_res)
+                            s2s_upi_probe["error_code"] = err_c
+                            s2s_upi_probe["error_description"] = err_d
+                            s2s_upi_probe["req_id"] = req_i
+                    except Exception as pe:
+                        s2s_upi_probe["exception"] = type(pe).__name__
         except Exception as e:
             gateway_handshake = f"error_{type(e).__name__}"
 
-    return {
+    out = {
         "has_key_id": has_key_id,
         "key_prefix": prefix,
         "key_id_length": len(key_id),
@@ -785,6 +849,9 @@ async def get_payment_gateway_diagnostic(
         "gateway_handshake": gateway_handshake,
         "settlements_api_status": settlements_api_status,
     }
+    if s2s_upi_probe is not None:
+        out["s2s_upi_probe"] = s2s_upi_probe
+    return out
 
 async def _ensure_razorpay_customer_id(user: User, db: AsyncSession) -> tuple[Optional[str], Optional[str]]:
     """Create or fetch a Razorpay Customer ID so tokenization/Vault API can be probed cleanly."""
