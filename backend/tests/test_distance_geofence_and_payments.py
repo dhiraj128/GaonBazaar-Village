@@ -17,10 +17,17 @@ from app.services.pricing_service import (
 @pytest.mark.asyncio
 async def test_five_tier_delivery_matrix_and_80_20_split():
     """PART 1: Verifies the exact 5 distance tiers and 80% runner / 20% platform share."""
-    # Tier 1: 0.0 - 2.0 km -> Customer ₹15.00, Runner ₹12.00, Platform ₹3.00
-    assert calculate_delivery_fee(0.5) == 15.0
-    assert calculate_runner_payout(0.5) == 12.0
-    assert calculate_platform_delivery_share(0.5) == 3.0
+    # Short distance slabs: 0.0 - 0.5 km -> ₹5.00 (Runner ₹4.00, Platform ₹1.00); > 0.5 - 1.0 km -> ₹10.00 (Runner ₹8.00, Platform ₹2.00)
+    assert calculate_delivery_fee(0.5) == 5.0
+    assert calculate_runner_payout(0.5) == 4.0
+    assert calculate_platform_delivery_share(0.5) == 1.0
+    assert calculate_delivery_fee(1.0) == 10.0
+    assert calculate_runner_payout(1.0) == 8.0
+    assert calculate_platform_delivery_share(1.0) == 2.0
+    # > 1.0 - 2.0 km (unchanged) -> Customer ₹15.00, Runner ₹12.00, Platform ₹3.00
+    assert calculate_delivery_fee(1.2) == 15.0
+    assert calculate_runner_payout(1.2) == 12.0
+    assert calculate_platform_delivery_share(1.2) == 3.0
     assert calculate_delivery_fee(2.0) == 15.0
     assert calculate_runner_payout(2.0) == 12.0
     assert calculate_platform_delivery_share(2.0) == 3.0

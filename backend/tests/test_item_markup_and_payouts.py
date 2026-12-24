@@ -65,10 +65,15 @@ def test_markup_validation_vendor_price_exceeds_mrp():
 
 def test_delivery_fee_tiers_and_split_untouched():
     # PART 1 check: Distance delivery tiers with exact 80% Runner / 20% Platform split
-    # Tier 1: 0.0 - 2.0 km -> 15.0 (Runner 12.0 [80%], Platform 3.0 [20%])
-    assert calculate_delivery_fee(0.5) == 15.0
-    assert calculate_runner_payout(0.5) == 12.0
-    assert calculate_platform_delivery_share(0.5) == 3.0
+    # 0.0 - 0.5 km -> 5.0 (Runner 4.0 [80%], Platform 1.0 [20%])
+    assert calculate_delivery_fee(0.5) == 5.0
+    assert calculate_runner_payout(0.5) == 4.0
+    assert calculate_platform_delivery_share(0.5) == 1.0
+    # > 0.5 - 1.0 km -> 10.0 (Runner 8.0 [80%], Platform 2.0 [20%])
+    assert calculate_delivery_fee(0.8) == 10.0
+    assert calculate_runner_payout(0.8) == 8.0
+    assert calculate_platform_delivery_share(0.8) == 2.0
+    # > 1.0 - 2.0 km (unchanged) -> 15.0 (Runner 12.0 [80%], Platform 3.0 [20%])
     assert calculate_delivery_fee(1.8) == 15.0
     assert calculate_runner_payout(1.8) == 12.0
     assert calculate_platform_delivery_share(1.8) == 3.0

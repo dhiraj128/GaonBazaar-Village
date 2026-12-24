@@ -105,8 +105,8 @@
         "platform fee", "cod fee", "handling", "serviceable", "address", "location", "minapur", "muzaffarpur",
         "डिलीवरी", "चार्ज", "फीस", "शुल्क", "किमी", "दूरी", "एरिया", "कितना"
       ],
-      "fact_en": "Active stores deliver within an 8.0 km Haversine radius of their shop pin. Every order has a fixed ₹3.00 platform fee and distance-tiered delivery fee: 0-2 km ₹15, 2-4 km ₹20, 4-6 km ₹25, 6-8 km ₹35. Online orders have ₹0 handling fee; COD adds ₹10.00 handling fee.",
-      "fact_hi": "हर खुली दुकान 8 km के दायरे में delivery करती है। तय platform fee ₹3 है, delivery fee दूरी अनुसार ₹15 (0-2 km), ₹20 (2-4 km), ₹25 (4-6 km), ₹35 (6-8 km) है, और ₹10 handling fee सिर्फ COD पर लगती है।"
+      "fact_en": "Active stores deliver within an 8.0 km Haversine radius of their shop pin. Every order has a fixed ₹3.00 platform fee and distance-tiered delivery fee: 0-500 m ₹5, 500 m-1 km ₹10, 1-2 km ₹15, 2-4 km ₹20, 4-6 km ₹25, 6-8 km ₹35. Online orders have ₹0 handling fee; COD adds ₹10.00 handling fee.",
+      "fact_hi": "हर खुली दुकान 8 km के दायरे में delivery करती है। तय platform fee ₹3 है, delivery fee दूरी अनुसार ₹5 (0-500 m), ₹10 (500 m-1 km), ₹15 (1-2 km), ₹20 (2-4 km), ₹25 (4-6 km), ₹35 (6-8 km) है, और ₹10 handling fee सिर्फ COD पर लगती है।"
     },
     {
       "id": "ordering_cart",

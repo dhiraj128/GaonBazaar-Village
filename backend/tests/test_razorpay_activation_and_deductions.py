@@ -271,7 +271,8 @@ async def test_end_to_end_razorpay_server_verification_deduction_and_separate_ga
         )
         assert ord_res.status_code == 201
         ord_data = ord_res.json()
-        assert ord_data["total_amount"] == 120.0
+        assert ord_data["total_amount"] == 110.0
+        assert ord_data["delivery_fee"] == 5.0
         order_id = ord_data["id"]
         otp = ord_data["delivery_otp"]
 
@@ -279,7 +280,7 @@ async def test_end_to_end_razorpay_server_verification_deduction_and_separate_ga
         rzp_res = await client.post("/api/v1/payments/razorpay/order", headers=c_headers, json={"order_id": order_id})
         assert rzp_res.status_code == 200
         rzp_order_id = rzp_res.json()["razorpay_order_id"]
-        assert rzp_res.json()["amount"] == 12000
+        assert rzp_res.json()["amount"] == 11000
 
         # Simulate server-side 'authorized' status that gets auto-captured with actual fee=283p (₹2.83 incl tax=43p ₹0.43)
         fake_razorpay_state["status_override"] = "authorized"
@@ -324,9 +325,9 @@ async def test_end_to_end_razorpay_server_verification_deduction_and_separate_ga
         assert v_fin["total_online_deductions"] == 2.36
         assert v_fin["total_eligible_earnings"] == 197.64
 
-        # Verify Runner finances: full ₹12.00 * 2 = ₹24.00 with zero Razorpay deductions
+        # Verify Runner finances: legacy ₹12.00 + new 0-500m ₹4.00 (80% of ₹5) = ₹16.00 with zero Razorpay deductions
         r_fin = (await client.get("/api/v1/runner/finances", headers=r_headers)).json()
-        assert r_fin["total_delivery_earnings"] == 24.0
+        assert r_fin["total_delivery_earnings"] == 16.0
 
         # Verify Super Admin settlement ledger reconciles separately
         sett = (await client.get("/api/v1/admin/settlements", headers=admin_headers)).json()

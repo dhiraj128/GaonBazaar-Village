@@ -1,6 +1,8 @@
+import asyncio
 import json
 import logging
 import os
+import time
 logger = logging.getLogger(__name__)
 import re
 import hmac
@@ -232,6 +234,85 @@ async def _mark_order_paid_atomic(
     except Exception:
         pass
     return True, final_ord
+
+
+_RAZORPAY_HTTP_TIMEOUT = httpx.Timeout(connect=5.0, read=12.0, write=8.0, pool=5.0)
+_RAZORPAY_FAST_TIMEOUT = httpx.Timeout(connect=4.0, read=6.0, write=5.0, pool=4.0)
+
+
+def _extract_razorpay_error_info(resp: httpx.Response) -> tuple[str, str, str]:
+    req_id = resp.headers.get("x-razorpay-request-id") or resp.headers.get("request-id") or "-"
+    err_code = ""
+    err_desc = ""
+    try:
+        body = resp.json()
+        if isinstance(body, dict) and isinstance(body.get("error"), dict):
+            err_code = str(body["error"].get("code") or "")
+            err_desc = str(body["error"].get("description") or "")
+    except Exception:
+        pass
+    return err_code, err_desc[:220], req_id
+
+
+async def _razorpay_http_request(
+    method: str,
+    path: str,
+    *,
+    json_body: Optional[dict] = None,
+    params: Optional[dict] = None,
+    timeout: Optional[httpx.Timeout] = None,
+) -> httpx.Response:
+    """Non-blocking Razorpay REST call with explicit timeouts and secret-free structured logs."""
+    url = f"https://api.razorpay.com/v1{path}"
+    started = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=timeout or _RAZORPAY_HTTP_TIMEOUT) as client:
+            resp = await client.request(
+                method,
+                url,
+                auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+                json=json_body,
+                params=params,
+            )
+    except httpx.TimeoutException as exc:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        logger.warning("[Razorpay] %s %s timeout elapsed_ms=%d err=%s", method, path, elapsed_ms, type(exc).__name__)
+        raise
+    except httpx.RequestError as exc:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        logger.warning("[Razorpay] %s %s net_error elapsed_ms=%d err=%s", method, path, elapsed_ms, type(exc).__name__)
+        raise
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    req_id = resp.headers.get("x-razorpay-request-id") or resp.headers.get("request-id") or "-"
+    if resp.status_code >= 400:
+        err_code, err_desc, req_id = _extract_razorpay_error_info(resp)
+        logger.warning(
+            "[Razorpay] %s %s status=%d req_id=%s elapsed_ms=%d err_code=%s err_desc=%s",
+            method, path, resp.status_code, req_id, elapsed_ms, err_code or "-", err_desc or "-",
+        )
+    elif elapsed_ms >= 1500:
+        logger.info(
+            "[Razorpay] %s %s slow status=%d req_id=%s elapsed_ms=%d",
+            method, path, resp.status_code, req_id, elapsed_ms,
+        )
+    return resp
+
+
+async def fetch_razorpay_order_payments(razorpay_order_id: str, *, timeout_read: float = 8.0) -> dict:
+    """Non-blocking fetch of payments attached to a Razorpay order (keeps FakeRazorpayClient in tests)."""
+    if not razorpay_order_id or not is_razorpay_configured():
+        return {}
+    if settings.TESTING and _get_razorpay_sdk():
+        client = get_razorpay_client()
+        return (await asyncio.to_thread(client.order.payments, razorpay_order_id)) or {}
+    resp = await _razorpay_http_request(
+        "GET",
+        f"/orders/{razorpay_order_id}/payments",
+        timeout=httpx.Timeout(connect=4.0, read=timeout_read, write=4.0, pool=4.0),
+    )
+    if resp.status_code == 200 and isinstance(resp.json(), dict):
+        return resp.json()
+    return {}
 
 
 def get_razorpay_client():
@@ -645,24 +726,53 @@ async def _ensure_razorpay_customer_id(user: User, db: AsyncSession) -> tuple[Op
         payload["email"] = user.email
 
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.post(
-                "https://api.razorpay.com/v1/customers",
-                auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
-                json=payload,
-            )
+        resp = await _razorpay_http_request(
+            "POST",
+            "/customers",
+            json_body=payload,
+            timeout=_RAZORPAY_FAST_TIMEOUT,
+        )
         if resp.status_code in (200, 201):
             cust_id = resp.json().get("id")
             if cust_id:
                 user.razorpay_customer_id = str(cust_id)
                 await db.commit()
                 return str(cust_id), None
-        err_desc = ""
-        try:
-            err_body = resp.json()
-            err_desc = str(((err_body.get("error") or {}).get("description")) or "")
-        except Exception:
-            err_desc = ""
+        _err_code, err_desc, _req_id = _extract_razorpay_error_info(resp)
+        return None, f"HTTP {resp.status_code}{(': ' + err_desc) if err_desc else ''}"
+    except Exception as exc:
+        return None, f"network_error: {type(exc).__name__}"
+
+
+async def _create_razorpay_customer_remote(
+    *,
+    name: str,
+    phone: str,
+    email: Optional[str],
+) -> tuple[Optional[str], Optional[str]]:
+    """Creates/fetches a Razorpay customer ID without holding any DB session open."""
+    if not is_razorpay_configured():
+        return None, "gateway_unconfigured"
+    phone_digits = re.sub(r"\D", "", phone or "")[-10:]
+    payload = {
+        "name": (name or "Customer").strip() or "Customer",
+        "contact": f"+91{phone_digits}" if phone_digits else "",
+        "fail_existing": "0",
+    }
+    if email:
+        payload["email"] = email
+    try:
+        resp = await _razorpay_http_request(
+            "POST",
+            "/customers",
+            json_body=payload,
+            timeout=_RAZORPAY_FAST_TIMEOUT,
+        )
+        if resp.status_code in (200, 201):
+            cust_id = resp.json().get("id")
+            if cust_id:
+                return str(cust_id), None
+        _err_code, err_desc, _req_id = _extract_razorpay_error_info(resp)
         return None, f"HTTP {resp.status_code}{(': ' + err_desc) if err_desc else ''}"
     except Exception as exc:
         return None, f"network_error: {type(exc).__name__}"
@@ -740,115 +850,174 @@ async def create_razorpay_order(
                 detail=f"Out of delivery area. We currently deliver within {max_km_label} km of the store."
             )
         # Recalculate subtotal, delivery fee, platform fee, and online total amount (₹0 COD handling fee)
+        # Keep in local variables so no dirty DB writes are flushed before Razorpay responds.
         subtotal = sum((itm.customer_price if itm.customer_price is not None else itm.unit_price) * itm.quantity for itm in order.items) if order.items else order.subtotal
-        delivery_fee = calculate_delivery_fee(dist_km)
-        platform_fee = float(order.platform_fee if order.platform_fee is not None else 3.0)
-        recalculated_total = round(subtotal + delivery_fee + platform_fee, 2)
-        order.subtotal = round(subtotal, 2)
-        order.delivery_fee = delivery_fee
-        order.platform_fee = platform_fee
-        order.cod_fee = 0.0
-        order.total_amount = recalculated_total
-        order.runner_payout = calculate_runner_payout(dist_km)
+        calc_subtotal = round(subtotal, 2)
+        calc_delivery_fee = calculate_delivery_fee(dist_km)
+        calc_platform_fee = float(order.platform_fee if order.platform_fee is not None else 3.0)
+        calc_total_amount = round(calc_subtotal + calc_delivery_fee + calc_platform_fee, 2)
+        calc_runner_payout = calculate_runner_payout(dist_km)
     else:
-        platform_fee = float(order.platform_fee if order.platform_fee is not None else 3.0)
-        order.cod_fee = 0.0
-        order.total_amount = round(float(order.subtotal or 0.0) + float(order.delivery_fee or 0.0) + platform_fee, 2)
+        calc_subtotal = round(float(order.subtotal or 0.0), 2)
+        calc_delivery_fee = float(order.delivery_fee or 0.0)
+        calc_platform_fee = float(order.platform_fee if order.platform_fee is not None else 3.0)
+        calc_total_amount = round(calc_subtotal + calc_delivery_fee + calc_platform_fee, 2)
+        calc_runner_payout = order.runner_payout
 
-    amount_paise = int(round(order.total_amount * 100))
+    amount_paise = int(round(calc_total_amount * 100))
     if amount_paise <= 0:
         raise HTTPException(status_code=400, detail="Invalid order amount for online payment")
 
+    ord_id = order.id
+    ord_customer_id = order.customer_id
+    prior_rzp_order_id = order.payment_order_id
+    cust_for_rzp = None
+    if ord_customer_id:
+        cust_for_rzp = (await db.execute(select(User).where(User.id == ord_customer_id))).scalars().first()
+    existing_rzp_cust_id = getattr(cust_for_rzp, "razorpay_customer_id", None) if cust_for_rzp else None
+    cust_name_snap = (getattr(cust_for_rzp, "name", None) or "Customer") if cust_for_rzp else "Customer"
+    cust_phone_snap = (getattr(cust_for_rzp, "phone", None) or "") if cust_for_rzp else ""
+    cust_email_snap = getattr(cust_for_rzp, "email", None) if cust_for_rzp else None
+
+    # Release the read-only DB connection back to QueuePool before any outbound Razorpay HTTP call.
+    await db.commit()
+
     # Prevent duplicate charge if a prior pending payment order already captured via Razorpay
-    if order.payment_order_id and _get_razorpay_sdk():
+    if prior_rzp_order_id:
         try:
-            client = get_razorpay_client()
-            existing_payments = client.order.payments(order.payment_order_id) or {}
+            existing_payments = await fetch_razorpay_order_payments(prior_rzp_order_id, timeout_read=6.0)
             items_list = existing_payments.get("items") if isinstance(existing_payments, dict) else []
             for p_ent in (items_list or []):
                 if p_ent.get("status") == "captured" and int(p_ent.get("amount") or 0) == amount_paise and (p_ent.get("currency") or "INR") == "INR":
                     now = datetime.now(timezone.utc)
-                    order.payment_status = "PAID"
-                    order.payment_method = "ONLINE"
-                    order.collection_mode = "RAZORPAY"
-                    order.transaction_id = p_ent.get("id")
-                    rzp_m = (p_ent.get("method") or "").strip().upper()[:40] or None
-                    if rzp_m:
-                        order.payment_submethod = rzp_m
-                    if order.status == "PLACED":
-                        order.status = "CONFIRMED"
-                    apply_vendor_online_deduction(
-                        order,
-                        razorpay_fee_paise=p_ent.get("fee"),
-                        razorpay_tax_paise=p_ent.get("tax"),
-                        payment_method_detail=p_ent.get("method"),
-                    )
-                    db.add(OrderTimeline(
-                        order_id=order.id,
-                        status=order.status,
-                        title="ऑनलाइन भुगतान पुष्ट (Payment Reconciled from Razorpay)",
-                        description=f"Existing captured Razorpay Payment ID: {p_ent.get('id')}",
-                        timestamp=now,
-                    ))
-                    await db.commit()
+                    ord_re = (
+                        await db.execute(select(Order).options(selectinload(Order.items)).where(Order.id == ord_id))
+                    ).scalars().first()
+                    if ord_re and ord_re.payment_status != "PAID":
+                        ord_re.payment_status = "PAID"
+                        ord_re.payment_method = "ONLINE"
+                        ord_re.collection_mode = "RAZORPAY"
+                        ord_re.transaction_id = p_ent.get("id")
+                        rzp_m = (p_ent.get("method") or "").strip().upper()[:40] or None
+                        if rzp_m:
+                            ord_re.payment_submethod = rzp_m
+                        if ord_re.status == "PLACED":
+                            ord_re.status = "CONFIRMED"
+                        apply_vendor_online_deduction(
+                            ord_re,
+                            razorpay_fee_paise=p_ent.get("fee"),
+                            razorpay_tax_paise=p_ent.get("tax"),
+                            payment_method_detail=p_ent.get("method"),
+                        )
+                        db.add(OrderTimeline(
+                            order_id=ord_re.id,
+                            status=ord_re.status,
+                            title="ऑनलाइन भुगतान पुष्ट (Payment Reconciled from Razorpay)",
+                            description=f"Existing captured Razorpay Payment ID: {p_ent.get('id')}",
+                            timestamp=now,
+                        ))
+                        await db.commit()
                     raise HTTPException(status_code=400, detail="Order is already paid")
         except HTTPException:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("[Razorpay] prior payment check skipped order_id=%s err=%s", ord_id, type(exc).__name__)
 
-    rzp_cust_id, _ = await _ensure_razorpay_customer_id(
-        (await db.execute(select(User).where(User.id == order.customer_id))).scalars().first(),
-        db,
-    ) if order.customer_id else (None, None)
+    rzp_cust_id = existing_rzp_cust_id
+    new_rzp_cust_id: Optional[str] = None
+    if ord_customer_id and not rzp_cust_id and cust_for_rzp is not None and not settings.TESTING:
+        rzp_cust_id, cust_err = await _create_razorpay_customer_remote(
+            name=cust_name_snap,
+            phone=cust_phone_snap,
+            email=cust_email_snap,
+        )
+        if rzp_cust_id:
+            new_rzp_cust_id = rzp_cust_id
+        elif cust_err:
+            logger.info("[Razorpay] customer ensure skipped order_id=%s reason=%s", ord_id, cust_err)
 
     rzp_order_id = None
+    rzp_req_id = "-"
     order_payload = {
         "amount": amount_paise,
         "currency": "INR",
-        "receipt": f"rcpt_{order.id[:8]}",
+        "receipt": f"rcpt_{ord_id[:8]}",
         "payment_capture": 1,
-        "notes": {"order_id": order.id},
+        "notes": {"order_id": ord_id},
     }
     if rzp_cust_id:
         order_payload["customer_id"] = rzp_cust_id
 
-    if _get_razorpay_sdk():
+    if settings.TESTING and _get_razorpay_sdk():
         try:
             client = get_razorpay_client()
-            rzp_order = client.order.create(order_payload)
+            rzp_order = await asyncio.to_thread(client.order.create, order_payload)
             rzp_order_id = rzp_order.get("id")
         except Exception as e:
-            logger.warning(f"Razorpay SDK order create error: {e}")
+            logger.warning("[Razorpay] SDK test order.create error order_id=%s err=%s", ord_id, e)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Payment gateway communication failed. Please choose Cash on Delivery (COD)."
             )
     else:
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.post(
-                    "https://api.razorpay.com/v1/orders",
-                    auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
-                    json=order_payload,
-                )
-                if resp.status_code != 200:
-                    raise HTTPException(
-                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        detail="Payment gateway communication failed. Please choose Cash on Delivery (COD)."
+            resp = await _razorpay_http_request("POST", "/orders", json_body=order_payload)
+            if resp.status_code == 400 and "customer_id" in order_payload:
+                err_code, err_desc, rzp_req_id = _extract_razorpay_error_info(resp)
+                if "customer" in err_desc.lower() or "customer_id" in err_desc.lower():
+                    logger.warning(
+                        "[Razorpay] retrying order.create without customer_id order_id=%s req_id=%s err=%s",
+                        ord_id, rzp_req_id, err_desc,
                     )
-                rzp_data = resp.json()
-                rzp_order_id = rzp_data["id"]
+                    order_payload.pop("customer_id", None)
+                    rzp_cust_id = None
+                    new_rzp_cust_id = None
+                    resp = await _razorpay_http_request("POST", "/orders", json_body=order_payload)
+            if resp.status_code != 200:
+                err_code, err_desc, rzp_req_id = _extract_razorpay_error_info(resp)
+                upstream_status = (
+                    status.HTTP_502_BAD_GATEWAY
+                    if 400 <= resp.status_code < 500
+                    else status.HTTP_503_SERVICE_UNAVAILABLE
+                )
+                detail_msg = (
+                    f"Payment gateway rejected the request ({err_desc}). Please retry or choose Cash on Delivery (COD)."
+                    if 400 <= resp.status_code < 500 and err_desc
+                    else "Payment gateway communication failed. Please retry or choose Cash on Delivery (COD)."
+                )
+                raise HTTPException(status_code=upstream_status, detail=detail_msg)
+            rzp_req_id = resp.headers.get("x-razorpay-request-id") or resp.headers.get("request-id") or "-"
+            rzp_data = resp.json()
+            rzp_order_id = rzp_data["id"]
+        except HTTPException:
+            raise
+        except httpx.TimeoutException:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Online payment gateway timed out. Please retry or choose Cash on Delivery (COD)."
+            )
         except httpx.RequestError:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Online payment gateway unreachable. Please choose Cash on Delivery (COD)."
             )
 
+    logger.info(
+        "[Razorpay] order.create ok order_id=%s rzp_order_id=%s amount_paise=%d req_id=%s",
+        ord_id, rzp_order_id, amount_paise, rzp_req_id,
+    )
+
+    if new_rzp_cust_id and ord_customer_id:
+        await db.execute(
+            update(User)
+            .where(User.id == ord_customer_id, User.razorpay_customer_id.is_(None))
+            .values(razorpay_customer_id=new_rzp_cust_id)
+        )
+
     res_init = await db.execute(
         update(Order)
         .where(
-            Order.id == order.id,
+            Order.id == ord_id,
             Order.payment_status != "PAID",
             ~Order.status.in_(["CANCELLED", "DELIVERED"]),
         )
@@ -856,8 +1025,12 @@ async def create_razorpay_order(
             payment_order_id=rzp_order_id,
             payment_method="ONLINE",
             collection_mode="RAZORPAY",
+            subtotal=calc_subtotal,
+            delivery_fee=calc_delivery_fee,
+            platform_fee=calc_platform_fee,
             cod_fee=0.0,
-            total_amount=order.total_amount,
+            total_amount=calc_total_amount,
+            runner_payout=calc_runner_payout,
             payment_status=case((Order.payment_status == "FAILED", "PENDING"), else_=Order.payment_status),
             transaction_id=None,
         )
@@ -869,12 +1042,12 @@ async def create_razorpay_order(
     return RazorpayOrderResponse(
         id=rzp_order_id,
         razorpay_order_id=rzp_order_id,
-        order_id=order.id,
+        order_id=ord_id,
         amount=amount_paise,
         currency="INR",
         key_id=settings.RESOLVED_RAZORPAY_KEY_ID,
         name="Apna GaonBazaar",
-        description=f"Order #{order.id[:8]} payment",
+        description=f"Order #{ord_id[:8]} payment",
         customer_id=rzp_cust_id,
     )
 
@@ -896,49 +1069,46 @@ async def _fetch_and_validate_razorpay_payment(
         )
 
     fetched = None
-    if _get_razorpay_sdk():
+    if settings.TESTING and _get_razorpay_sdk():
         try:
             client = get_razorpay_client()
-            fetched = client.payment.fetch(razorpay_payment_id)
+            fetched = await asyncio.to_thread(client.payment.fetch, razorpay_payment_id)
             if isinstance(fetched, dict) and fetched.get("status") == "authorized":
-                fetched = client.payment.capture(
+                fetched = await asyncio.to_thread(
+                    client.payment.capture,
                     razorpay_payment_id,
                     expected_amount_paise,
-                    {"currency": "INR"}
+                    {"currency": "INR"},
                 )
         except HTTPException:
             raise
         except Exception as e:
-            logger.warning(f"Razorpay SDK server-side payment fetch failed: {e}")
+            logger.warning("[Razorpay] SDK test payment fetch failed payment_id=%s err=%s", razorpay_payment_id, e)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Unable to verify payment status with Razorpay gateway."
             )
     else:
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(
-                    f"https://api.razorpay.com/v1/payments/{razorpay_payment_id}",
-                    auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+            resp = await _razorpay_http_request("GET", f"/payments/{razorpay_payment_id}")
+            if resp.status_code != 200:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Unable to verify payment status with Razorpay gateway."
                 )
-                if resp.status_code != 200:
+            fetched = resp.json()
+            if fetched.get("status") == "authorized":
+                cap_res = await _razorpay_http_request(
+                    "POST",
+                    f"/payments/{razorpay_payment_id}/capture",
+                    json_body={"amount": expected_amount_paise, "currency": "INR"},
+                )
+                if cap_res.status_code not in (200, 201):
                     raise HTTPException(
-                        status_code=status.HTTP_502_BAD_GATEWAY,
-                        detail="Unable to verify payment status with Razorpay gateway."
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Authorized payment could not be captured on Razorpay."
                     )
-                fetched = resp.json()
-                if fetched.get("status") == "authorized":
-                    cap_res = await client.post(
-                        f"https://api.razorpay.com/v1/payments/{razorpay_payment_id}/capture",
-                        auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
-                        json={"amount": expected_amount_paise, "currency": "INR"},
-                    )
-                    if cap_res.status_code not in (200, 201):
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Authorized payment could not be captured on Razorpay."
-                        )
-                    fetched = cap_res.json()
+                fetched = cap_res.json()
         except HTTPException:
             raise
         except httpx.RequestError:
@@ -1093,10 +1263,15 @@ async def verify_razorpay_payment(
 
     # 7. Server-side gateway capture/amount/currency validation + extract actual Razorpay fee & tax
     expected_paise = int(round(order.total_amount * 100))
+    await db.commit()  # Release read connection back to QueuePool before outbound Razorpay HTTP
     gateway_meta = await _fetch_and_validate_razorpay_payment(
         razorpay_payment_id=data.razorpay_payment_id,
         expected_order_id=data.razorpay_order_id,
         expected_amount_paise=expected_paise,
+    )
+    logger.info(
+        "[Razorpay] verify captured order_id=%s rzp_order_id=%s rzp_payment_id=%s method=%s",
+        order.id, data.razorpay_order_id, data.razorpay_payment_id, gateway_meta.get("method") or "-",
     )
 
     now = datetime.now(timezone.utc)
@@ -1311,7 +1486,7 @@ async def get_upi_status(
 
 
 async def _reconcile_order_with_razorpay(db: AsyncSession, order: Order) -> Order:
-    """Safely reconciles an unpaid online order with Razorpay Orders Payments API."""
+    """Safely reconciles an unpaid online order with Razorpay Orders Payments API without blocking event loop."""
     if (
         (order.payment_method or "COD").upper() == "COD"
         or (order.payment_status or "").upper() in ("PAID", "REFUNDED", "PARTIALLY_REFUNDED")
@@ -1319,13 +1494,13 @@ async def _reconcile_order_with_razorpay(db: AsyncSession, order: Order) -> Orde
         or not order.payment_order_id
         or str(order.payment_order_id or "").startswith("rev_demo_")
         or not is_razorpay_configured()
-        or not _get_razorpay_sdk()
     ):
         return order
 
     try:
-        client = get_razorpay_client()
-        rzp_res = client.order.payments(order.payment_order_id) or {}
+        rzp_order_id = order.payment_order_id
+        await db.commit()  # Release read connection back to QueuePool before outbound Razorpay HTTP
+        rzp_res = await fetch_razorpay_order_payments(rzp_order_id, timeout_read=6.0)
         items_list = rzp_res.get("items") if isinstance(rzp_res, dict) else []
         expected_paise = int(round((order.total_amount or 0.0) * 100))
         now = datetime.now(timezone.utc)
@@ -1340,7 +1515,7 @@ async def _reconcile_order_with_razorpay(db: AsyncSession, order: Order) -> Orde
                     db,
                     order,
                     razorpay_payment_id=p_ent.get("id"),
-                    razorpay_order_id=order.payment_order_id,
+                    razorpay_order_id=rzp_order_id,
                     timeline_title="ऑनलाइन भुगतान पुष्ट (Reconciled via Razorpay)",
                     timeline_description=f"Captured Razorpay Payment ID: {p_ent.get('id')}",
                     now=now,
@@ -1359,7 +1534,7 @@ async def _reconcile_order_with_razorpay(db: AsyncSession, order: Order) -> Orde
                 order.payment_status = "FAILED"
                 await db.commit()
     except Exception as exc:
-        logger.warning(f"Razorpay status reconciliation skipped cleanly for order {order.id}: {exc}")
+        logger.warning("[Razorpay] reconcile skipped order_id=%s err=%s", order.id, exc)
     return order
 
 
@@ -1782,6 +1957,7 @@ async def razorpay_webhook(
         payload_data = json.loads(body_bytes.decode("utf-8"))
         event = payload_data.get("event")
         now = datetime.now(timezone.utc)
+        logger.info("[Razorpay Webhook] received event=%s", event or "-")
 
         if event in ("payment.authorized", "payment.captured", "order.paid"):
             payment_entity = payload_data.get("payload", {}).get("payment", {}).get("entity", {})
@@ -2432,57 +2608,63 @@ async def execute_order_refund(
             refund_status = "COMPLETED"
         elif is_razorpay_configured() and not is_test_txn:
             amount_paise = int(round(refund_amount * 100))
-            if _get_razorpay_sdk():
+            if settings.TESTING and _get_razorpay_sdk():
                 try:
                     client = get_razorpay_client()
-                    rzp_refund = client.payment.refund(order.transaction_id, {
-                        "amount": amount_paise,
-                        "notes": {
-                            "order_id": order.id,
-                            "return_request_id": return_request_id or "",
-                            "reason": reason or "Super Admin approved refund",
+                    rzp_refund = await asyncio.to_thread(
+                        client.payment.refund,
+                        order.transaction_id,
+                        {
+                            "amount": amount_paise,
+                            "notes": {
+                                "order_id": order.id,
+                                "return_request_id": return_request_id or "",
+                                "reason": reason or "Super Admin approved refund",
+                            },
                         },
-                    })
+                    )
                     gateway_refund_id = rzp_refund.get("id")
                     rzp_state = str(rzp_refund.get("status") or "").lower()
                     refund_status = "COMPLETED" if rzp_state in ("processed", "completed") else "PROCESSING"
                 except Exception as e:
-                    logger.warning(f"Razorpay SDK refund fallback to direct HTTP: {e}")
+                    logger.warning(f"Razorpay SDK test refund fallback to direct HTTP: {e}")
 
             if not gateway_refund_id:
                 try:
-                    async with httpx.AsyncClient(timeout=12.0) as client:
-                        resp = await client.post(
-                            f"https://api.razorpay.com/v1/payments/{order.transaction_id}/refund",
-                            auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
-                            json={
-                                "amount": amount_paise,
-                                "notes": {
-                                    "order_id": order.id,
-                                    "return_request_id": return_request_id or "",
-                                    "reason": reason or "Customer refund",
-                                },
+                    resp = await _razorpay_http_request(
+                        "POST",
+                        f"/payments/{order.transaction_id}/refund",
+                        json_body={
+                            "amount": amount_paise,
+                            "notes": {
+                                "order_id": order.id,
+                                "return_request_id": return_request_id or "",
+                                "reason": reason or "Customer refund",
                             },
+                        },
+                    )
+                    if resp.status_code in (200, 201):
+                        rzp_refund = resp.json()
+                        gateway_refund_id = rzp_refund.get("id")
+                        rzp_state = str(rzp_refund.get("status") or "").lower()
+                        refund_status = "COMPLETED" if rzp_state in ("processed", "completed") else "PROCESSING"
+                    elif settings.TESTING and settings.ENVIRONMENT.lower() != "production" and ("does not exist" in resp.text.lower() or resp.status_code == 400):
+                        import secrets
+                        logger.warning(f"Test-mode simulated refund for local test order {order.transaction_id}: {resp.text}")
+                        gateway_refund_id = f"rfnd_test_{secrets.token_hex(6)}"
+                        refund_status = "COMPLETED"
+                    else:
+                        _ec, ed, _rid = _extract_razorpay_error_info(resp)
+                        raise HTTPException(
+                            status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail=f"Payment gateway refund failed: {ed or resp.status_code}"
                         )
-                        if resp.status_code in (200, 201):
-                            rzp_refund = resp.json()
-                            gateway_refund_id = rzp_refund.get("id")
-                            rzp_state = str(rzp_refund.get("status") or "").lower()
-                            refund_status = "COMPLETED" if rzp_state in ("processed", "completed") else "PROCESSING"
-                        elif settings.TESTING and settings.ENVIRONMENT.lower() != "production" and ("does not exist" in resp.text.lower() or resp.status_code == 400):
-                            import secrets
-                            logger.warning(f"Test-mode simulated refund for local test order {order.transaction_id}: {resp.text}")
-                            gateway_refund_id = f"rfnd_test_{secrets.token_hex(6)}"
-                            refund_status = "COMPLETED"
-                        else:
-                            raise HTTPException(
-                                status_code=status.HTTP_502_BAD_GATEWAY,
-                                detail=f"Payment gateway refund failed: {resp.text}"
-                            )
+                except HTTPException:
+                    raise
                 except httpx.RequestError as e:
                     raise HTTPException(
                         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        detail=f"Payment gateway unreachable: {str(e)}"
+                        detail=f"Payment gateway unreachable: {type(e).__name__}"
                     )
         elif settings.TESTING and settings.ENVIRONMENT.lower() != "production":
             import secrets

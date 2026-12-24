@@ -422,11 +422,31 @@ def reset_category_pricing_rules_cache() -> None:
 def _round_inr(amount: Decimal) -> float:
     return float(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
-# 4-tier delivery pricing matrix (up to 8.0 km) with exact 80% Runner / 20% Platform split
+# Distance delivery pricing matrix (up to 8.0 km) with exact 80% Runner / 20% Platform split
 # Rates in INR Rupees and deterministic Integer-Paise
 DEFAULT_PRICING_TIERS = [
     {
         "min_km": 0.0,
+        "max_km": 0.5,
+        "customer_fee": 5.0,
+        "customer_fee_paise": 500,
+        "runner_payout": 4.0,
+        "runner_payout_paise": 400,
+        "platform_share": 1.0,
+        "platform_share_paise": 100,
+    },
+    {
+        "min_km": 0.5,
+        "max_km": 1.0,
+        "customer_fee": 10.0,
+        "customer_fee_paise": 1000,
+        "runner_payout": 8.0,
+        "runner_payout_paise": 800,
+        "platform_share": 2.0,
+        "platform_share_paise": 200,
+    },
+    {
+        "min_km": 1.0,
         "max_km": 2.0,
         "customer_fee": 15.0,
         "customer_fee_paise": 1500,

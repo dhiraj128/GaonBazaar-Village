@@ -12,12 +12,25 @@ from app.services.pricing_service import (
 from app.core.config import settings
 
 def test_proposed_five_tier_delivery_pricing():
-    # Tier 1: 0.0 - 2.0 km -> ₹15.0 (1500 paise), Runner: ₹12.0 (80%), Platform: ₹3.0 (20%)
-    assert calculate_delivery_fee(0.8) == 15.0
-    assert calculate_delivery_fee_paise(0.8) == 1500
-    assert calculate_runner_payout(0.8) == 12.0
-    assert calculate_runner_payout_paise(0.8) == 1200
-    assert calculate_platform_delivery_share(0.8) == 3.0
+    # Short distance slabs: 0.0 - 0.5 km -> ₹5 (Runner ₹4 [80%], Platform ₹1 [20%])
+    assert calculate_delivery_fee(0.0) == 5.0
+    assert calculate_delivery_fee_paise(0.0) == 500
+    assert calculate_delivery_fee(0.5) == 5.0
+    assert calculate_runner_payout(0.5) == 4.0
+    assert calculate_runner_payout_paise(0.5) == 400
+    assert calculate_platform_delivery_share(0.5) == 1.0
+
+    # > 0.5 - 1.0 km -> ₹10 (Runner ₹8 [80%], Platform ₹2 [20%])
+    assert calculate_delivery_fee(0.51) == 10.0
+    assert calculate_delivery_fee(0.8) == 10.0
+    assert calculate_delivery_fee_paise(0.8) == 1000
+    assert calculate_runner_payout(0.8) == 8.0
+    assert calculate_runner_payout_paise(0.8) == 800
+    assert calculate_platform_delivery_share(0.8) == 2.0
+    assert calculate_delivery_fee(1.0) == 10.0
+
+    # > 1.0 - 2.0 km (unchanged) -> ₹15.0 (1500 paise), Runner: ₹12.0 (80%), Platform: ₹3.0 (20%)
+    assert calculate_delivery_fee(1.01) == 15.0
     assert calculate_delivery_fee(1.8) == 15.0
     assert calculate_runner_payout(1.8) == 12.0
     assert calculate_platform_delivery_share(1.8) == 3.0
@@ -54,10 +67,10 @@ def test_strict_platform_fee_and_deterministic_totals():
     assert settings.PLATFORM_FEE == 3.0
     
     subtotal = 200.0
-    distance_km = 0.8 # Tier 1: ₹15 delivery fee
+    distance_km = 0.8 # 500 m - 1 km slab: ₹10 delivery fee
     totals = calculate_order_totals(subtotal, distance_km)
     
     assert totals["subtotal"] == 200.0
-    assert totals["delivery_fee"] == 15.0
+    assert totals["delivery_fee"] == 10.0
     assert totals["platform_fee"] == 3.0
-    assert totals["total_amount"] == 218.0 # 200 + 15 + 3
+    assert totals["total_amount"] == 213.0 # 200 + 10 + 3

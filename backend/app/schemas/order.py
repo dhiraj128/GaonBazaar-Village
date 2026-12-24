@@ -39,7 +39,7 @@ class CreateOrderRequest(BaseModel):
     preferred_netbanking_bank: Optional[str] = None
     items: List[OrderItemInput] = Field(..., min_length=1, description="Order items cannot be empty")
     customer_notes: Optional[str] = None
-    idempotency_key: Optional[str] = Field(default=None, max_length=128)
+    idempotency_key: Optional[str] = Field(default=None, max_length=512)
 
 class OrderItemDetail(BaseModel):
     id: str

@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import random
 from datetime import datetime, timedelta, timezone
@@ -87,6 +88,16 @@ from app.services.play_reviewer import (
 router = APIRouter(tags=["Orders & Checkout"])
 
 CONFIRMED_ONLINE_PAYMENT_STATUSES = ("PAID", "REFUNDED", "PARTIALLY_REFUNDED")
+
+
+def _normalize_idempotency_key(raw_key: Optional[str]) -> Optional[str]:
+    """Deterministically fits any client idempotency key inside VARCHAR(128)."""
+    cleaned = (raw_key or "").strip()
+    if not cleaned:
+        return None
+    if len(cleaned) <= 128:
+        return cleaned
+    return f"h256_{hashlib.sha256(cleaned.encode('utf-8')).hexdigest()}"
 
 
 def _is_confirmed_order(order: Order) -> bool:
@@ -495,7 +506,7 @@ async def create_order(
             detail=f"ACCOUNT_ORDERING_RESTRICTED: {r_reason or 'New order placement is restricted pending Admin review. Existing orders, refunds, and support remain accessible.'}",
         )
 
-    idem_key = (x_idempotency_key or getattr(data, "idempotency_key", None) or "").strip() or None
+    idem_key = _normalize_idempotency_key(x_idempotency_key or getattr(data, "idempotency_key", None))
     if idem_key:
         existing_idem = (
             await db.execute(
@@ -3776,10 +3787,9 @@ async def switch_order_to_cod(
     # Duplicate collection guard: verify with Razorpay Orders API that pending payment didn't just capture
     if order.payment_order_id and not str(order.payment_order_id).startswith("rev_demo_"):
         try:
-            from app.api.v1.payments import is_razorpay_configured, get_razorpay_client, razorpay as rzp_sdk
-            if is_razorpay_configured() and rzp_sdk:
-                client = get_razorpay_client()
-                existing_payments = client.order.payments(order.payment_order_id) or {}
+            from app.api.v1.payments import fetch_razorpay_order_payments, is_razorpay_configured
+            if is_razorpay_configured():
+                existing_payments = await fetch_razorpay_order_payments(order.payment_order_id, timeout_read=6.0)
                 expected_paise = int(round(order.total_amount * 100))
                 for p_ent in (existing_payments.get("items") or []):
                     if (
