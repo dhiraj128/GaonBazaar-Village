@@ -450,6 +450,9 @@ class Settings(BaseSettings):
     RAZORPAY_CARDLESS_EMI_ENABLED: bool = False
     RAZORPAY_SAVED_CARDS_ENABLED: bool = False
     RAZORPAY_NO_COST_EMI_ENABLED: bool = False
+    # Enable strictly after Razorpay Support activates S2S JSON V2 on the live merchant account
+    # and GET /api/v1/payments/diagnostic?probe_s2s_v2=1 confirms supported=true.
+    RAZORPAY_S2S_JSON_V2_ENABLED: bool = False
     
     # Cashfree SecureID KYC Configuration (must be supplied securely via env vars)
     CASHFREE_CLIENT_ID: str = ""

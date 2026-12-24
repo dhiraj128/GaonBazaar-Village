@@ -1,8 +1,10 @@
 import asyncio
+import html
 import json
 import logging
 import os
 import time
+from urllib.parse import urlparse, quote
 logger = logging.getLogger(__name__)
 import re
 import hmac
@@ -29,6 +31,7 @@ def _get_razorpay_sdk():
                 razorpay = None
     return razorpay
 from fastapi import APIRouter, Depends, HTTPException, Request, Header, status
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from sqlalchemy import case, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -658,12 +661,16 @@ async def resolve_razorpay_capabilities(force_refresh: bool = False) -> Dict[str
             supported_methods.append("CARDLESS_EMI")
         supported_methods.append("COD")
 
+    s2s_v2_on = bool(configured and settings.RAZORPAY_S2S_JSON_V2_ENABLED)
     result = {
         "online_enabled": configured,
         "cod_enabled": True,
         "mode": mode,
         "upi_intent_enabled": configured,
         "upi_qr_enabled": configured,
+        "s2s_json_v2_enabled": s2s_v2_on,
+        "s2s_upi_intent_enabled": s2s_v2_on,
+        "s2s_netbanking_enabled": s2s_v2_on and nb_on,
         "cards_enabled": cards_on,
         "debit_card_enabled": debit_on,
         "credit_card_enabled": credit_on,
@@ -734,9 +741,127 @@ async def get_merchant_config():
         "cod_enabled": True
     }
 
+def _is_safe_razorpay_poll_url(url: str) -> bool:
+    try:
+        parsed = urlparse((url or "").strip())
+        return (
+            parsed.scheme == "https"
+            and parsed.hostname == "api.razorpay.com"
+            and parsed.path.startswith("/v1/payments/")
+        )
+    except Exception:
+        return False
+
+
+def _parse_s2s_next_actions(body: dict) -> Dict[str, Optional[str]]:
+    """Extracts dynamic next actions (intent / poll / redirect) from Razorpay S2S JSON V2 responses."""
+    intent_url: Optional[str] = None
+    poll_url: Optional[str] = None
+    redirect_url: Optional[str] = None
+    next_items = body.get("next") if isinstance(body.get("next"), list) else []
+    for item in next_items:
+        if not isinstance(item, dict):
+            continue
+        action = str(item.get("action") or "").strip().lower()
+        raw_url = str(item.get("url") or "").strip()
+        if not raw_url:
+            continue
+        low_url = raw_url.lower()
+        if action == "intent" and (low_url.startswith("upi://") or low_url.startswith("intent://")):
+            intent_url = raw_url
+        elif action == "poll" and _is_safe_razorpay_poll_url(raw_url):
+            poll_url = raw_url
+        elif action == "redirect" and low_url.startswith("https://"):
+            redirect_url = raw_url
+    # Some legacy V1 /create/upi responses return a top-level link field.
+    if not intent_url:
+        legacy_link = (
+            body.get("link")
+            or body.get("intent_url")
+            or (body["data"].get("link") if isinstance(body.get("data"), dict) else None)
+        )
+        if isinstance(legacy_link, str):
+            low_l = legacy_link.strip().lower()
+            if low_l.startswith("upi://") or low_l.startswith("intent://"):
+                intent_url = legacy_link.strip()
+    return {
+        "intent_url": intent_url,
+        "poll_url": poll_url,
+        "redirect_url": redirect_url,
+    }
+
+
+def _read_s2s_meta(order: Order) -> Dict[str, Any]:
+    raw = getattr(order, "razorpay_method_detail", None)
+    if not raw or not isinstance(raw, str):
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _merge_s2s_meta(order: Order, patch: Dict[str, Any]) -> str:
+    merged = _read_s2s_meta(order)
+    merged.update(patch)
+    return json.dumps(merged, ensure_ascii=False)
+
+
+def _derive_public_callback_base(request: Request) -> str:
+    env_base = (os.getenv("PUBLIC_API_BASE_URL") or "").strip().rstrip("/")
+    if env_base.startswith("https://"):
+        return env_base
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc or "").split(",")[0].strip()
+    if host and not host.startswith(("127.0.0.1", "localhost")):
+        return f"https://{host}"
+    return "https://gaonbazaar-village-1.onrender.com"
+
+
+async def _run_single_s2s_probe(client: httpx.AsyncClient, key_id: str, key_secret: str, path: str, payload: dict) -> Dict[str, Any]:
+    probe_out: Dict[str, Any] = {"endpoint": path, "supported": False}
+    p_res = await client.post(
+        f"https://api.razorpay.com/v1{path}",
+        auth=(key_id, key_secret),
+        json=payload,
+    )
+    probe_out["http_status"] = p_res.status_code
+    probe_out["req_id"] = p_res.headers.get("x-razorpay-request-id") or p_res.headers.get("request-id") or "-"
+    p_body = p_res.json() if p_res.headers.get("content-type", "").startswith("application/json") else {}
+    if isinstance(p_body, dict):
+        probe_out["response_keys"] = sorted(p_body.keys())
+        actions = _parse_s2s_next_actions(p_body)
+        next_names = [
+            str(x.get("action") or "").lower()
+            for x in (p_body.get("next") or [])
+            if isinstance(x, dict) and x.get("action")
+        ]
+        if next_names:
+            probe_out["next_actions"] = next_names
+        if actions["intent_url"]:
+            probe_out["has_upi_link"] = True
+            probe_out["link_scheme"] = actions["intent_url"].lower().split(":", 1)[0] + "://"
+            probe_out["supported"] = True
+        else:
+            probe_out["has_upi_link"] = False
+        if actions["poll_url"]:
+            probe_out["has_poll_url"] = True
+        if actions["redirect_url"]:
+            probe_out["has_redirect_url"] = True
+            probe_out["supported"] = True
+        err_obj = p_body.get("error") if isinstance(p_body.get("error"), dict) else None
+        if err_obj:
+            probe_out["error_code"] = err_obj.get("code")
+            probe_out["error_description"] = err_obj.get("description")
+            probe_out["error_reason"] = err_obj.get("reason")
+    return probe_out
+
+
 @router.get("/diagnostic")
 async def get_payment_gateway_diagnostic(
     probe_s2s_upi: bool = False,
+    probe_s2s_v2: bool = False,
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
     authorization: Optional[str] = Header(None)
 ):
@@ -789,7 +914,7 @@ async def get_payment_gateway_diagnostic(
                 else:
                     gateway_handshake = f"status_{res.status_code}"
 
-                if probe_s2s_upi:
+                if probe_s2s_upi or probe_s2s_v2:
                     s2s_upi_probe = {"supported": False}
                     try:
                         probe_order_res = await client.post(
@@ -806,10 +931,12 @@ async def get_payment_gateway_diagnostic(
                         s2s_upi_probe["order_create_status"] = probe_order_res.status_code
                         if probe_order_res.status_code in (200, 201):
                             probe_oid = probe_order_res.json().get("id")
-                            p_res = await client.post(
-                                "https://api.razorpay.com/v1/payments/create/upi",
-                                auth=(key_id, key_secret),
-                                json={
+                            legacy_upi_probe = await _run_single_s2s_probe(
+                                client,
+                                key_id,
+                                key_secret,
+                                "/payments/create/upi",
+                                {
                                     "amount": 100,
                                     "currency": "INR",
                                     "order_id": probe_oid,
@@ -819,30 +946,46 @@ async def get_payment_gateway_diagnostic(
                                     "upi": {"flow": "intent"},
                                 },
                             )
-                            s2s_upi_probe["http_status"] = p_res.status_code
-                            s2s_upi_probe["req_id"] = p_res.headers.get("x-razorpay-request-id") or p_res.headers.get("request-id") or "-"
-                            p_body = p_res.json() if p_res.headers.get("content-type", "").startswith("application/json") else {}
-                            if isinstance(p_body, dict):
-                                s2s_upi_probe["response_keys"] = sorted(p_body.keys())
-                                raw_link = (
-                                    p_body.get("link")
-                                    or p_body.get("intent_url")
-                                    or (p_body["data"].get("link") if isinstance(p_body.get("data"), dict) else None)
+                            s2s_upi_probe.update(legacy_upi_probe)
+                            if probe_s2s_v2:
+                                v2_upi_probe = await _run_single_s2s_probe(
+                                    client,
+                                    key_id,
+                                    key_secret,
+                                    "/payments/create/json",
+                                    {
+                                        "amount": 100,
+                                        "currency": "INR",
+                                        "order_id": probe_oid,
+                                        "email": "probe@apnagaonbazaar.in",
+                                        "contact": "9999999999",
+                                        "method": "upi",
+                                        "description": "S2S V2 UPI probe",
+                                        "upi": {"flow": "intent", "expiry_time": 5},
+                                    },
                                 )
-                                if isinstance(raw_link, str) and raw_link.strip():
-                                    low_l = raw_link.strip().lower()
-                                    s2s_upi_probe["has_upi_link"] = True
-                                    s2s_upi_probe["link_scheme"] = low_l.split(":", 1)[0] + "://" if ":" in low_l else "unknown"
-                                    s2s_upi_probe["supported"] = low_l.startswith("upi://") or low_l.startswith("intent://")
-                                else:
-                                    s2s_upi_probe["has_upi_link"] = False
-                                err_obj = p_body.get("error") if isinstance(p_body.get("error"), dict) else None
-                                if err_obj:
-                                    s2s_upi_probe["error_code"] = err_obj.get("code")
-                                    s2s_upi_probe["error_description"] = err_obj.get("description")
-                                    s2s_upi_probe["error_reason"] = err_obj.get("reason")
-                            else:
-                                s2s_upi_probe["has_upi_link"] = False
+                                v2_nb_probe = await _run_single_s2s_probe(
+                                    client,
+                                    key_id,
+                                    key_secret,
+                                    "/payments/create/json",
+                                    {
+                                        "amount": 100,
+                                        "currency": "INR",
+                                        "order_id": probe_oid,
+                                        "email": "probe@apnagaonbazaar.in",
+                                        "contact": "9999999999",
+                                        "callback_url": "https://gaonbazaar-village-1.onrender.com/api/v1/payments/s2s/callback",
+                                        "ip": "127.0.0.1",
+                                        "method": "netbanking",
+                                        "bank": "SBIN",
+                                    },
+                                )
+                                s2s_upi_probe["v2_json_upi_intent"] = v2_upi_probe
+                                s2s_upi_probe["v2_json_netbanking_sbin"] = v2_nb_probe
+                                s2s_upi_probe["v2_fully_supported"] = bool(
+                                    v2_upi_probe.get("supported") and v2_nb_probe.get("supported")
+                                )
                         else:
                             err_c, err_d, req_i = _extract_razorpay_error_info(probe_order_res)
                             s2s_upi_probe["error_code"] = err_c
@@ -1650,8 +1793,13 @@ async def get_upi_status(
     )
 
 
-async def _reconcile_order_with_razorpay(db: AsyncSession, order: Order) -> Order:
-    """Safely reconciles an unpaid online order with Razorpay Orders Payments API without blocking event loop."""
+async def _reconcile_order_with_razorpay(
+    db: AsyncSession,
+    order: Order,
+    *,
+    verified_payment_id: Optional[str] = None,
+) -> Order:
+    """Safely reconciles an unpaid online order via returned S2S poll URL (if SSRF-safe), verified payment id, or Orders Payments API."""
     if (
         (order.payment_method or "COD").upper() == "COD"
         or (order.payment_status or "").upper() in ("PAID", "REFUNDED", "PARTIALLY_REFUNDED")
@@ -1664,11 +1812,62 @@ async def _reconcile_order_with_razorpay(db: AsyncSession, order: Order) -> Orde
 
     try:
         rzp_order_id = order.payment_order_id
-        await db.commit()  # Release read connection back to QueuePool before outbound Razorpay HTTP
-        rzp_res = await fetch_razorpay_order_payments(rzp_order_id, timeout_read=6.0)
-        items_list = rzp_res.get("items") if isinstance(rzp_res, dict) else []
+        s2s_meta = _read_s2s_meta(order)
+        poll_url = str(s2s_meta.get("s2s_poll_url") or "").strip()
+        fallback_pay_id = str(verified_payment_id or s2s_meta.get("s2s_payment_id") or "").strip()
         expected_paise = int(round((order.total_amount or 0.0) * 100))
         now = datetime.now(timezone.utc)
+        await db.commit()  # Release read connection back to QueuePool before outbound Razorpay HTTP
+
+        poll_path: Optional[str] = None
+        if poll_url and _is_safe_razorpay_poll_url(poll_url):
+            poll_path = urlparse(poll_url).path.removeprefix("/v1")
+        elif fallback_pay_id and re.fullmatch(r"pay_[A-Za-z0-9]+", fallback_pay_id):
+            poll_path = f"/payments/{fallback_pay_id}"
+
+        if poll_path and poll_path.startswith("/payments/"):
+            p_resp = await _razorpay_http_request("GET", poll_path, timeout=_RAZORPAY_FAST_TIMEOUT)
+            if p_resp.status_code == 200 and isinstance(p_resp.json(), dict):
+                p_ent = p_resp.json()
+                p_status = (p_ent.get("status") or "").lower()
+                p_oid = p_ent.get("order_id")
+                if (
+                    (not p_oid or p_oid == rzp_order_id)
+                    and int(p_ent.get("amount") or 0) == expected_paise
+                    and (p_ent.get("currency") or "INR") == "INR"
+                ):
+                    if p_status == "authorized":
+                        cap_res = await _razorpay_http_request(
+                            "POST",
+                            f"/payments/{p_ent.get('id')}/capture",
+                            json_body={"amount": expected_paise, "currency": "INR"},
+                            timeout=_RAZORPAY_FAST_TIMEOUT,
+                        )
+                        if cap_res.status_code in (200, 201) and isinstance(cap_res.json(), dict):
+                            p_ent = cap_res.json()
+                            p_status = (p_ent.get("status") or "").lower()
+                    if p_status == "captured":
+                        _upd, final_ord = await _mark_order_paid_atomic(
+                            db,
+                            order,
+                            razorpay_payment_id=p_ent.get("id"),
+                            razorpay_order_id=rzp_order_id,
+                            timeline_title="ऑनलाइन भुगतान पुष्ट (Verified via Razorpay S2S Poll)",
+                            timeline_description=f"Captured Razorpay Payment ID: {p_ent.get('id')}",
+                            now=now,
+                            fee_paise=p_ent.get("fee"),
+                            tax_paise=p_ent.get("tax"),
+                            payment_method_detail=(p_ent.get("method") or "").strip().lower() or None,
+                        )
+                        return final_ord
+                    if p_status == "failed":
+                        if order.payment_status != "FAILED":
+                            order.payment_status = "FAILED"
+                            await db.commit()
+                        return order
+
+        rzp_res = await fetch_razorpay_order_payments(rzp_order_id, timeout_read=6.0)
+        items_list = rzp_res.get("items") if isinstance(rzp_res, dict) else []
 
         for p_ent in (items_list or []):
             if (
@@ -1701,6 +1900,352 @@ async def _reconcile_order_with_razorpay(db: AsyncSession, order: Order) -> Orde
     except Exception as exc:
         logger.warning("[Razorpay] reconcile skipped order_id=%s err=%s", order.id, exc)
     return order
+
+
+class S2SUpiIntentRequest(BaseModel):
+    order_id: str
+
+
+class S2SNetbankingRequest(BaseModel):
+    order_id: str
+    bank_code: str
+
+
+async def _ensure_order_rzp_id_for_s2s(db: AsyncSession, order: Order, customer_user: Optional[User]) -> str:
+    if order.payment_order_id:
+        return order.payment_order_id
+    amount_paise = int(round(float(order.total_amount or 0.0) * 100))
+    if amount_paise <= 0:
+        raise HTTPException(status_code=400, detail="Invalid order amount for online payment")
+    ord_id = order.id
+    await db.commit()  # Release DB connection before outbound Razorpay HTTP
+    inline = await create_razorpay_order_inline_for_new_order(
+        order_id=ord_id,
+        amount_paise=amount_paise,
+        payment_submethod="UPI",
+        customer_id_existing=getattr(customer_user, "razorpay_customer_id", None) if customer_user else None,
+        customer_name=(getattr(customer_user, "name", None) or "Customer") if customer_user else "Customer",
+        customer_phone=(getattr(customer_user, "phone", None) or "") if customer_user else "",
+        customer_email=getattr(customer_user, "email", None) if customer_user else None,
+    )
+    if not inline or not inline.get("razorpay_order_id"):
+        raise HTTPException(status_code=502, detail="Unable to create Razorpay order for S2S payment.")
+    rzp_oid = str(inline["razorpay_order_id"])
+    await db.execute(update(Order).where(Order.id == ord_id).values(payment_order_id=rzp_oid))
+    await db.commit()
+    order.payment_order_id = rzp_oid
+    return rzp_oid
+
+
+@router.post("/s2s/upi-intent")
+async def create_s2s_upi_intent(
+    req: S2SUpiIntentRequest,
+    request: Request,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """Documented Razorpay S2S JSON V2 direct UPI Intent initiation (gated by RAZORPAY_S2S_JSON_V2_ENABLED)."""
+    if not settings.RAZORPAY_S2S_JSON_V2_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="S2S_JSON_V2_NOT_ENABLED: Razorpay S2S JSON V2 is awaiting activation on this merchant account.",
+        )
+    if not is_razorpay_configured():
+        raise HTTPException(status_code=503, detail="Razorpay gateway is not configured.")
+
+    user_id = payload.get("sub")
+    order = (
+        await db.execute(
+            select(Order).options(selectinload(Order.items)).where((Order.id == req.order_id) | (Order.order_id == req.order_id))
+        )
+    ).scalars().first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.customer_id != user_id and payload.get("role") not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Not authorized to pay for this order")
+    if is_reviewer_payload(payload) or is_reviewer_order_id(order.id):
+        raise HTTPException(status_code=400, detail="Live Razorpay charges are disabled for reviewer sandbox.")
+    if (order.payment_status or "").upper() == "PAID":
+        raise HTTPException(status_code=400, detail="Order is already paid")
+    if order.status in ("CANCELLED", "DELIVERED"):
+        raise HTTPException(status_code=400, detail=f"Cannot pay for {order.status.lower()} order")
+    if (order.payment_method or "COD").upper() == "COD":
+        raise HTTPException(status_code=400, detail="COD order cannot initiate S2S UPI Intent directly.")
+
+    cust_user = (await db.execute(select(User).where(User.id == order.customer_id))).scalars().first()
+    rzp_oid = await _ensure_order_rzp_id_for_s2s(db, order, cust_user)
+    amount_paise = int(round(float(order.total_amount or 0.0) * 100))
+    raw_phone = "".join(ch for ch in (getattr(cust_user, "phone", None) or "") if ch.isdigit())
+    contact = raw_phone[-10:] if len(raw_phone) >= 10 else "9999999999"
+    email = (getattr(cust_user, "email", None) or "").strip()
+    if "@" not in email:
+        email = "customer@apnagaonbazaar.in"
+
+    s2s_payload: Dict[str, Any] = {
+        "amount": amount_paise,
+        "currency": "INR",
+        "order_id": rzp_oid,
+        "email": email,
+        "contact": contact,
+        "method": "upi",
+        "description": f"Order #{order.id[:8].upper()}",
+        "upi": {"flow": "intent", "expiry_time": 5},
+        "ip": (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "127.0.0.1")).split(",")[0].strip(),
+        "user_agent": (request.headers.get("user-agent") or "ApnaGaonBazaarAndroid/1.0")[:200],
+    }
+    resp = await _razorpay_http_request("POST", "/payments/create/json", json_body=s2s_payload, timeout=_RAZORPAY_HTTP_TIMEOUT)
+    if resp.status_code not in (200, 201):
+        err_c, err_d, req_i = _extract_razorpay_error_info(resp)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Razorpay S2S UPI Intent failed ({err_c or resp.status_code}): {err_d or 'Gateway rejected request'} [req_id={req_i}]",
+        )
+    body = resp.json() if isinstance(resp.json(), dict) else {}
+    rzp_pay_id = str(body.get("razorpay_payment_id") or "").strip()
+    actions = _parse_s2s_next_actions(body)
+    if not rzp_pay_id or not actions["intent_url"] or not actions["poll_url"]:
+        raise HTTPException(
+            status_code=502,
+            detail="Razorpay S2S JSON V2 response missing required next intent/poll action.",
+        )
+
+    meta_json = _merge_s2s_meta(
+        order,
+        {
+            "s2s_flow": "upi_intent",
+            "s2s_payment_id": rzp_pay_id,
+            "s2s_poll_url": actions["poll_url"],
+        },
+    )
+    await db.execute(
+        update(Order)
+        .where(Order.id == order.id, Order.payment_status != "PAID")
+        .values(
+            payment_status="PENDING_VERIFICATION",
+            razorpay_method_detail=meta_json,
+        )
+    )
+    await db.commit()
+    return {
+        "order_id": order.id,
+        "razorpay_order_id": rzp_oid,
+        "razorpay_payment_id": rzp_pay_id,
+        "intent_url": actions["intent_url"],
+        "poll_available": True,
+        "amount_paise": amount_paise,
+        "currency": "INR",
+    }
+
+
+@router.post("/s2s/netbanking")
+async def create_s2s_netbanking(
+    req: S2SNetbankingRequest,
+    request: Request,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """Documented Razorpay S2S JSON V2 Netbanking initiation directly to selected bank (e.g. SBIN)."""
+    if not settings.RAZORPAY_S2S_JSON_V2_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="S2S_JSON_V2_NOT_ENABLED: Razorpay S2S JSON V2 is awaiting activation on this merchant account.",
+        )
+    if not is_razorpay_configured():
+        raise HTTPException(status_code=503, detail="Razorpay gateway is not configured.")
+
+    bank_code = (req.bank_code or "").strip().upper()
+    if not bank_code:
+        raise HTTPException(status_code=400, detail="A valid bank_code (e.g. SBIN) is required.")
+
+    caps = await resolve_razorpay_capabilities(force_refresh=bool(settings.TESTING))
+    allowed_codes = {str(b.get("code") or "").upper() for b in (caps.get("netbanking_banks") or [])}
+    if not caps.get("netbanking_enabled") or (allowed_codes and bank_code not in allowed_codes):
+        raise HTTPException(status_code=400, detail=f"Bank '{bank_code}' is not supported by Razorpay Netbanking.")
+
+    user_id = payload.get("sub")
+    order = (
+        await db.execute(
+            select(Order).options(selectinload(Order.items)).where((Order.id == req.order_id) | (Order.order_id == req.order_id))
+        )
+    ).scalars().first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.customer_id != user_id and payload.get("role") not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Not authorized to pay for this order")
+    if is_reviewer_payload(payload) or is_reviewer_order_id(order.id):
+        raise HTTPException(status_code=400, detail="Live Razorpay charges are disabled for reviewer sandbox.")
+    if (order.payment_status or "").upper() == "PAID":
+        raise HTTPException(status_code=400, detail="Order is already paid")
+    if order.status in ("CANCELLED", "DELIVERED"):
+        raise HTTPException(status_code=400, detail=f"Cannot pay for {order.status.lower()} order")
+    if (order.payment_method or "COD").upper() == "COD":
+        raise HTTPException(status_code=400, detail="COD order cannot initiate S2S Netbanking directly.")
+
+    cust_user = (await db.execute(select(User).where(User.id == order.customer_id))).scalars().first()
+    rzp_oid = await _ensure_order_rzp_id_for_s2s(db, order, cust_user)
+    amount_paise = int(round(float(order.total_amount or 0.0) * 100))
+    raw_phone = "".join(ch for ch in (getattr(cust_user, "phone", None) or "") if ch.isdigit())
+    contact = raw_phone[-10:] if len(raw_phone) >= 10 else "9999999999"
+    email = (getattr(cust_user, "email", None) or "").strip()
+    if "@" not in email:
+        email = "customer@apnagaonbazaar.in"
+
+    cb_base = _derive_public_callback_base(request)
+    callback_url = f"{cb_base}/api/v1/payments/s2s/callback?order_id={quote(order.id)}"
+    s2s_payload: Dict[str, Any] = {
+        "amount": amount_paise,
+        "currency": "INR",
+        "email": email,
+        "contact": contact,
+        "order_id": rzp_oid,
+        "callback_url": callback_url,
+        "ip": (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "127.0.0.1")).split(",")[0].strip(),
+        "user_agent": (request.headers.get("user-agent") or "ApnaGaonBazaarAndroid/1.0")[:200],
+        "method": "netbanking",
+        "bank": bank_code,
+    }
+    resp = await _razorpay_http_request("POST", "/payments/create/json", json_body=s2s_payload, timeout=_RAZORPAY_HTTP_TIMEOUT)
+    if resp.status_code not in (200, 201):
+        err_c, err_d, req_i = _extract_razorpay_error_info(resp)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Razorpay S2S Netbanking failed ({err_c or resp.status_code}): {err_d or 'Gateway rejected request'} [req_id={req_i}]",
+        )
+    body = resp.json() if isinstance(resp.json(), dict) else {}
+    rzp_pay_id = str(body.get("razorpay_payment_id") or "").strip()
+    actions = _parse_s2s_next_actions(body)
+    if not rzp_pay_id or not actions["redirect_url"]:
+        raise HTTPException(
+            status_code=502,
+            detail="Razorpay S2S JSON V2 Netbanking response missing required redirect URL.",
+        )
+
+    meta_json = _merge_s2s_meta(
+        order,
+        {
+            "s2s_flow": "netbanking",
+            "s2s_bank": bank_code,
+            "s2s_payment_id": rzp_pay_id,
+            "s2s_poll_url": actions["poll_url"],
+        },
+    )
+    await db.execute(
+        update(Order)
+        .where(Order.id == order.id, Order.payment_status != "PAID")
+        .values(
+            payment_submethod="NETBANKING",
+            payment_status="PENDING_VERIFICATION",
+            razorpay_method_detail=meta_json,
+        )
+    )
+    await db.commit()
+    return {
+        "order_id": order.id,
+        "razorpay_order_id": rzp_oid,
+        "razorpay_payment_id": rzp_pay_id,
+        "bank_code": bank_code,
+        "redirect_url": actions["redirect_url"],
+        "amount_paise": amount_paise,
+        "currency": "INR",
+    }
+
+
+def _s2s_callback_html(order_id: str, pay_status: str, message: str) -> HTMLResponse:
+    safe_oid = html.escape(order_id)
+    safe_status = html.escape(pay_status)
+    safe_msg = html.escape(message)
+    deep_link = f"apnagaonbazaar://payment-result?order_id={quote(order_id)}&status={quote(pay_status)}"
+    safe_link = html.escape(deep_link)
+    color = "#0C8346" if pay_status == "PAID" else ("#B45309" if pay_status == "PENDING_VERIFICATION" else "#DC2626")
+    return HTMLResponse(
+        content=(
+            "<!doctype html><html><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>Apna GaonBazaar Payment</title></head>"
+            "<body style='font-family:system-ui,sans-serif;text-align:center;padding:40px 20px;background:#f9fafb'>"
+            f"<div style='max-width:420px;margin:0 auto;background:#fff;border-radius:16px;padding:28px;border:1px solid #e5e7eb'>"
+            f"<h2 style='color:{color};margin-top:0'>Payment {safe_status}</h2>"
+            f"<p style='color:#374151'>{safe_msg}</p>"
+            f"<p style='font-size:12px;color:#6b7280'>Order #{safe_oid[:8].upper()}</p>"
+            f"<a href='{safe_link}' style='display:inline-block;margin-top:16px;background:#0C8346;color:#fff;padding:12px 24px;border-radius:10px;text-decoration:none;font-weight:700'>Return to Apna GaonBazaar</a>"
+            "</div>"
+            f"<script>setTimeout(function(){{window.location.href={json.dumps(deep_link)};}},300);</script>"
+            "</body></html>"
+        ),
+        status_code=200,
+    )
+
+
+@router.get("/s2s/callback", response_class=HTMLResponse)
+@router.post("/s2s/callback", response_class=HTMLResponse)
+async def s2s_payment_callback(
+    request: Request,
+    order_id: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+):
+    """Receives Razorpay S2S Netbanking callback, verifies HMAC-SHA256 signature & server capture, never trusting redirect params alone."""
+    params: Dict[str, Any] = dict(request.query_params)
+    if request.method == "POST":
+        ct = (request.headers.get("content-type") or "").lower()
+        try:
+            if "application/json" in ct:
+                body = await request.json()
+                if isinstance(body, dict):
+                    params.update(body)
+            else:
+                form = await request.form()
+                for k, v in form.multi_items():
+                    params[k] = v
+        except Exception:
+            pass
+
+    target_oid = (order_id or str(params.get("order_id") or "")).strip()
+    rzp_pay_id = str(params.get("razorpay_payment_id") or "").strip()
+    rzp_order_id = str(params.get("razorpay_order_id") or "").strip()
+    rzp_sig = str(params.get("razorpay_signature") or "").strip()
+
+    order = None
+    if target_oid:
+        order = (
+            await db.execute(select(Order).options(selectinload(Order.items)).where((Order.id == target_oid) | (Order.order_id == target_oid)))
+        ).scalars().first()
+    elif rzp_order_id:
+        order = (
+            await db.execute(select(Order).options(selectinload(Order.items)).where(Order.payment_order_id == rzp_order_id))
+        ).scalars().first()
+    if not order:
+        return _s2s_callback_html(target_oid or "unknown", "FAILED", "Order not found. Please return to the app.")
+
+    if (order.payment_status or "").upper() == "PAID":
+        return _s2s_callback_html(order.id, "PAID", "Payment verified. Returning to Apna GaonBazaar...")
+
+    if rzp_order_id and order.payment_order_id and rzp_order_id != order.payment_order_id:
+        return _s2s_callback_html(order.id, "FAILED", "Payment order mismatch. Please return to the app.")
+
+    if rzp_pay_id and rzp_order_id and rzp_sig and order.payment_order_id:
+        expected_sig = hmac.new(
+            settings.RESOLVED_RAZORPAY_KEY_SECRET.encode("utf-8"),
+            f"{order.payment_order_id}|{rzp_pay_id}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(expected_sig, rzp_sig):
+            order.payment_status = "PENDING_VERIFICATION"
+            await db.commit()
+            return _s2s_callback_html(order.id, "FAILED", "Payment signature could not be verified.")
+
+    # Never mark paid solely from callback parameters — reconcile authoritatively with Razorpay API.
+    final_ord = await _reconcile_order_with_razorpay(db, order, verified_payment_id=rzp_pay_id or None)
+    final_status = (final_ord.payment_status or "PENDING_VERIFICATION").upper()
+    msg = (
+        "Payment verified and order confirmed!"
+        if final_status == "PAID"
+        else (
+            "Bank confirmation is still pending. Please check order status in the app."
+            if final_status == "PENDING_VERIFICATION"
+            else "Payment was cancelled or failed. No charge confirmed."
+        )
+    )
+    return _s2s_callback_html(order.id, final_status, msg)
 
 
 class RazorpayMarkFailedRequest(BaseModel):
