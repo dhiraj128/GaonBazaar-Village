@@ -632,7 +632,9 @@ async def create_order(
     # Calculate prices, validate stock, and prepare atomic stock UPDATE statements.
     subtotal = 0.0
     order_items_to_create = []
-    stock_updates = []
+    variant_stock_updates = []
+    simple_qty_by_pid = {}
+    simple_label_by_pid = {}
     staged_variants_by_pid = {}
 
     for itm in data.items:
@@ -692,28 +694,16 @@ async def create_order(
             )
             staged_variants_by_pid[prod.id] = next_variants_json
             prod.variants_json = next_variants_json
+            variant_stock_updates.append((stmt_stock, prod_label, itm.quantity))
         else:
-            stmt_stock = (
-                update(StoreProduct)
-                .where(
-                    StoreProduct.id == prod.id,
-                    StoreProduct.store_id == data.store_id,
-                    StoreProduct.in_stock == True,
-                    (StoreProduct.stock_quantity.is_(None) | (StoreProduct.stock_quantity >= itm.quantity))
+            agg_qty = simple_qty_by_pid.get(prod.id, 0) + itm.quantity
+            if prod.stock_quantity is not None and prod.stock_quantity < agg_qty:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Insufficient stock for '{prod_label}'. Requested {agg_qty}, available: {prod.stock_quantity}"
                 )
-                .values(
-                    stock_quantity=case(
-                        (StoreProduct.stock_quantity.is_(None), None),
-                        else_=StoreProduct.stock_quantity - itm.quantity
-                    ),
-                    in_stock=case(
-                        (StoreProduct.stock_quantity.is_(None), True),
-                        ((StoreProduct.stock_quantity - itm.quantity) <= 0, False),
-                        else_=True
-                    )
-                )
-            )
-        stock_updates.append((stmt_stock, prod_label, itm.quantity))
+            simple_qty_by_pid[prod.id] = agg_qty
+            simple_label_by_pid[prod.id] = prod_label
 
         name_en = prod.custom_name_en or (prod.global_item.name_en if prod.global_item else "Product")
         name_hi = prod.custom_name_hi or (prod.global_item.name_hi if prod.global_item else "उत्पाद")
@@ -866,9 +856,101 @@ async def create_order(
             )
             t_rzp_ms = (time.perf_counter() - t_rzp_start) * 1000.0
 
-    # Single atomic write transaction: stock decrements + Order (+ inline payment_order_id) + items + timeline + idem + commit.
+    # Single atomic write transaction: batched stock decrements + Order (+ inline payment_order_id) + items + timeline + idem + commit.
     t_write_start = time.perf_counter()
-    for stmt_stock, prod_label, req_qty in stock_updates:
+    if simple_qty_by_pid:
+        if len(simple_qty_by_pid) == 1:
+            single_pid, single_qty = next(iter(simple_qty_by_pid.items()))
+            batch_stmt = (
+                update(StoreProduct)
+                .where(
+                    StoreProduct.id == single_pid,
+                    StoreProduct.store_id == data.store_id,
+                    StoreProduct.in_stock == True,
+                    (StoreProduct.stock_quantity.is_(None) | (StoreProduct.stock_quantity >= single_qty)),
+                )
+                .values(
+                    stock_quantity=case(
+                        (StoreProduct.stock_quantity.is_(None), None),
+                        else_=StoreProduct.stock_quantity - single_qty,
+                    ),
+                    in_stock=case(
+                        (StoreProduct.stock_quantity.is_(None), True),
+                        ((StoreProduct.stock_quantity - single_qty) <= 0, False),
+                        else_=True,
+                    ),
+                )
+            )
+        else:
+            req_qty_expr = case(
+                *[(StoreProduct.id == pid, qty) for pid, qty in simple_qty_by_pid.items()],
+                else_=0,
+            )
+            batch_stmt = (
+                update(StoreProduct)
+                .where(
+                    StoreProduct.store_id == data.store_id,
+                    StoreProduct.id.in_(list(simple_qty_by_pid.keys())),
+                    StoreProduct.in_stock == True,
+                    (StoreProduct.stock_quantity.is_(None) | (StoreProduct.stock_quantity >= req_qty_expr)),
+                )
+                .values(
+                    stock_quantity=case(
+                        (StoreProduct.stock_quantity.is_(None), None),
+                        else_=StoreProduct.stock_quantity - req_qty_expr,
+                    ),
+                    in_stock=case(
+                        (StoreProduct.stock_quantity.is_(None), True),
+                        ((StoreProduct.stock_quantity - req_qty_expr) <= 0, False),
+                        else_=True,
+                    ),
+                )
+            )
+        res_batch = await db.execute(batch_stmt)
+        if res_batch.rowcount != len(simple_qty_by_pid):
+            await db.rollback()
+            if idem_key:
+                await asyncio.sleep(0.05)
+                winner = (
+                    await db.execute(
+                        select(OrderIdempotencyKey).where(
+                            OrderIdempotencyKey.customer_id == customer_id,
+                            OrderIdempotencyKey.idempotency_key == idem_key,
+                        )
+                    )
+                ).scalars().first()
+                if winner:
+                    winner_resp = await _format_order_response(winner.order_id, db, current_user_id=customer_id, role="customer")
+                    if winner_resp:
+                        return winner_resp
+            fail_label = next(iter(simple_label_by_pid.values()))
+            fail_qty = next(iter(simple_qty_by_pid.values()))
+            if len(simple_qty_by_pid) > 1:
+                cur_rows = (
+                    await db.execute(
+                        select(StoreProduct.id, StoreProduct.in_stock, StoreProduct.stock_quantity).where(
+                            StoreProduct.store_id == data.store_id,
+                            StoreProduct.id.in_(list(simple_qty_by_pid.keys())),
+                        )
+                    )
+                ).all()
+                seen_ids = {r[0] for r in cur_rows}
+                for pid, r_qty in simple_qty_by_pid.items():
+                    if pid not in seen_ids:
+                        fail_label, fail_qty = simple_label_by_pid[pid], r_qty
+                        break
+                else:
+                    for r_id, r_in_stock, r_stock in cur_rows:
+                        r_qty = simple_qty_by_pid[r_id]
+                        if (not r_in_stock) or (r_stock is not None and r_stock < r_qty):
+                            fail_label, fail_qty = simple_label_by_pid[r_id], r_qty
+                            break
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient stock for '{fail_label}'. The product has just sold out or does not have {fail_qty} units remaining."
+            )
+
+    for stmt_stock, prod_label, req_qty in variant_stock_updates:
         res_stock = await db.execute(stmt_stock)
         if res_stock.rowcount == 0:
             await db.rollback()

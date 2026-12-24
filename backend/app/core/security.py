@@ -7,7 +7,7 @@ from passlib.context import CryptContext
 from fastapi import HTTPException, status, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials, APIKeyHeader
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, literal
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.base import User, RevokedToken
@@ -129,12 +129,13 @@ async def get_current_user_payload(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication token required"
         )
-    if await is_token_revoked_persistent(db, credentials.credentials):
+    token = credentials.credentials
+    if token in REVOKED_TOKENS:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="सत्र समाप्त हो गया है। कृपया पुनः लॉगिन करें (Token has been revoked. Please log in again)"
         )
-    payload = decode_access_token(credentials.credentials)
+    payload = decode_access_token(token)
     if not payload:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -152,15 +153,36 @@ async def get_current_user_payload(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="खाता निलंबित है (Account has been suspended by administration)"
         )
+    # Single combined round-trip verifying persistent revocation AND active user flag together.
+    token_hash = hash_token_for_revocation(token)
+    revoked_exists = (
+        select(literal(1))
+        .where(RevokedToken.token_hash == token_hash)
+        .exists()
+    )
     if user_id:
-        user_row = (
-            await db.execute(select(User.id, User.is_active).where(User.id == user_id))
-        ).first()
-        if user_row is not None and not user_row[1]:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="खाता निलंबित है (Account has been suspended by administration)"
-            )
+        user_active_subq = (
+            select(User.is_active)
+            .where(User.id == user_id)
+            .scalar_subquery()
+        )
+        auth_row = (await db.execute(select(revoked_exists, user_active_subq))).first()
+        is_revoked_db = bool(auth_row and auth_row[0])
+        user_active = auth_row[1] if auth_row is not None else None
+    else:
+        is_revoked_db = bool((await db.execute(select(revoked_exists))).scalar())
+        user_active = None
+    if is_revoked_db:
+        REVOKED_TOKENS.add(token)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="सत्र समाप्त हो गया है। कृपया पुनः लॉगिन करें (Token has been revoked. Please log in again)"
+        )
+    if user_active is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="खाता निलंबित है (Account has been suspended by administration)"
+        )
     return payload
 
 
@@ -171,10 +193,13 @@ async def get_optional_user_payload(
     """Best-effort token parser for public catalog/store browsing without failing unauthenticated callers."""
     if not credentials:
         return None
-    if await is_token_revoked_persistent(db, credentials.credentials):
+    token = credentials.credentials
+    if token in REVOKED_TOKENS:
         return None
-    payload = decode_access_token(credentials.credentials)
+    payload = decode_access_token(token)
     if not payload:
+        return None
+    if await is_token_revoked_persistent(db, token):
         return None
     from app.services.play_reviewer import is_reviewer_token_active
     if not is_reviewer_token_active(payload):

@@ -238,6 +238,23 @@ async def _mark_order_paid_atomic(
 
 _RAZORPAY_HTTP_TIMEOUT = httpx.Timeout(connect=5.0, read=12.0, write=8.0, pool=5.0)
 _RAZORPAY_FAST_TIMEOUT = httpx.Timeout(connect=4.0, read=6.0, write=5.0, pool=4.0)
+_RZP_CLIENT_BY_LOOP: tuple[Optional[asyncio.AbstractEventLoop], Optional[httpx.AsyncClient]] = (None, None)
+
+
+def _get_razorpay_http_client() -> httpx.AsyncClient:
+    """Reuses a persistent keep-alive TLS pool to api.razorpay.com per active event loop."""
+    global _RZP_CLIENT_BY_LOOP
+    loop = asyncio.get_running_loop()
+    cached_loop, cached_client = _RZP_CLIENT_BY_LOOP
+    if cached_loop is loop and cached_client is not None and not cached_client.is_closed:
+        return cached_client
+    client = httpx.AsyncClient(
+        base_url="https://api.razorpay.com/v1",
+        timeout=_RAZORPAY_HTTP_TIMEOUT,
+        limits=httpx.Limits(max_connections=20, max_keepalive_connections=10, keepalive_expiry=45.0),
+    )
+    _RZP_CLIENT_BY_LOOP = (loop, client)
+    return client
 
 
 def _extract_razorpay_error_info(resp: httpx.Response) -> tuple[str, str, str]:
@@ -262,18 +279,18 @@ async def _razorpay_http_request(
     params: Optional[dict] = None,
     timeout: Optional[httpx.Timeout] = None,
 ) -> httpx.Response:
-    """Non-blocking Razorpay REST call with explicit timeouts and secret-free structured logs."""
-    url = f"https://api.razorpay.com/v1{path}"
+    """Non-blocking Razorpay REST call over keep-alive TLS pool with explicit timeouts and secret-free logs."""
     started = time.monotonic()
     try:
-        async with httpx.AsyncClient(timeout=timeout or _RAZORPAY_HTTP_TIMEOUT) as client:
-            resp = await client.request(
-                method,
-                url,
-                auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
-                json=json_body,
-                params=params,
-            )
+        client = _get_razorpay_http_client()
+        resp = await client.request(
+            method,
+            path,
+            auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+            json=json_body,
+            params=params,
+            timeout=timeout or _RAZORPAY_HTTP_TIMEOUT,
+        )
     except httpx.TimeoutException as exc:
         elapsed_ms = int((time.monotonic() - started) * 1000)
         logger.warning("[Razorpay] %s %s timeout elapsed_ms=%d err=%s", method, path, elapsed_ms, type(exc).__name__)

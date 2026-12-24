@@ -380,3 +380,206 @@ async def test_payment_diagnostic_probe_s2s_upi_admin_only_and_secret_free(monke
         assert "not enabled" in probe["error_description"]
         assert probe["req_id"] == "req_s2s_400"
         assert settings.RESOLVED_RAZORPAY_KEY_SECRET not in json.dumps(body)
+
+
+@pytest.mark.asyncio
+async def test_batched_multi_item_stock_update_and_atomic_rollback():
+    """Verifies multi-item batched CASE UPDATE decrements all items atomically and rolls back completely if one lacks stock."""
+    async with AsyncSessionLocal() as db:
+        p1 = StoreProduct(
+            id="sp_batch_1",
+            store_id="str_01",
+            category="Kirana",
+            custom_name_en="Batch Rice 1kg",
+            custom_name_hi="चावल",
+            unit="1 kg",
+            image_url="",
+            vendor_price=50.0,
+            customer_price=55.0,
+            display_price=55.0,
+            price=55.0,
+            in_stock=True,
+            stock_quantity=5,
+            approval_status="approved",
+        )
+        p2 = StoreProduct(
+            id="sp_batch_2",
+            store_id="str_01",
+            category="Kirana",
+            custom_name_en="Batch Dal 500g",
+            custom_name_hi="दाल",
+            unit="500 g",
+            image_url="",
+            vendor_price=60.0,
+            customer_price=65.0,
+            display_price=65.0,
+            price=65.0,
+            in_stock=True,
+            stock_quantity=2,
+            approval_status="approved",
+        )
+        existing_ids = {
+            r[0]
+            for r in (
+                await db.execute(select(StoreProduct.id).where(StoreProduct.id.in_(["sp_batch_1", "sp_batch_2"])))
+            ).all()
+        }
+        if "sp_batch_1" not in existing_ids:
+            db.add(p1)
+        if "sp_batch_2" not in existing_ids:
+            db.add(p2)
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = await issue_and_verify_test_token(client, "9812345609", "customer", "Batch Cust")
+        addr_res = await client.get("/api/v1/addresses", headers=headers)
+        if not addr_res.json():
+            created = await client.post(
+                "/api/v1/addresses",
+                headers=headers,
+                json={
+                    "recipient_name": "Batch Cust",
+                    "phone": "9812345609",
+                    "village": "Chatursi",
+                    "landmark": "Near Temple",
+                    "latitude": 26.2320,
+                    "longitude": 85.3620,
+                    "is_default": True,
+                },
+            )
+            addr_id = created.json()["id"]
+        else:
+            addr_id = addr_res.json()[0]["id"]
+
+        # Reset deterministic stock counts
+        async with AsyncSessionLocal() as db:
+            r1 = (await db.execute(select(StoreProduct).where(StoreProduct.id == "sp_batch_1"))).scalars().first()
+            r2 = (await db.execute(select(StoreProduct).where(StoreProduct.id == "sp_batch_2"))).scalars().first()
+            r1.stock_quantity, r1.in_stock = 5, True
+            r2.stock_quantity, r2.in_stock = 2, True
+            await db.commit()
+
+        # Case 1: duplicate entry for sp_batch_1 summing to 6 > 5 must fail cleanly with 400
+        dup_fail = await client.post(
+            "/api/v1/orders",
+            headers=headers,
+            json={
+                "store_id": "str_01",
+                "delivery_address_id": addr_id,
+                "payment_method": "COD",
+                "items": [
+                    {"product_id": "sp_batch_1", "quantity": 3},
+                    {"product_id": "sp_batch_1", "quantity": 3},
+                ],
+            },
+        )
+        assert dup_fail.status_code == 400, dup_fail.text
+
+        # Case 2: 2-item order where item 2 lacks stock (3 > 2) must leave BOTH items unchanged
+        partial_fail = await client.post(
+            "/api/v1/orders",
+            headers=headers,
+            json={
+                "store_id": "str_01",
+                "delivery_address_id": addr_id,
+                "payment_method": "COD",
+                "items": [
+                    {"product_id": "sp_batch_1", "quantity": 2},
+                    {"product_id": "sp_batch_2", "quantity": 3},
+                ],
+            },
+        )
+        assert partial_fail.status_code == 400, partial_fail.text
+        async with AsyncSessionLocal() as db:
+            r1 = (await db.execute(select(StoreProduct).where(StoreProduct.id == "sp_batch_1"))).scalars().first()
+            r2 = (await db.execute(select(StoreProduct).where(StoreProduct.id == "sp_batch_2"))).scalars().first()
+            assert r1.stock_quantity == 5
+            assert r2.stock_quantity == 2
+
+        # Case 3: valid 2-item order decrements both atomically in one batched UPDATE (sp_batch_2 hits 0 -> in_stock=False)
+        ok = await client.post(
+            "/api/v1/orders",
+            headers=headers,
+            json={
+                "store_id": "str_01",
+                "delivery_address_id": addr_id,
+                "payment_method": "COD",
+                "items": [
+                    {"product_id": "sp_batch_1", "quantity": 2},
+                    {"product_id": "sp_batch_2", "quantity": 2},
+                ],
+            },
+        )
+        assert ok.status_code == 201, ok.text
+        async with AsyncSessionLocal() as db:
+            r1 = (await db.execute(select(StoreProduct).where(StoreProduct.id == "sp_batch_1"))).scalars().first()
+            r2 = (await db.execute(select(StoreProduct).where(StoreProduct.id == "sp_batch_2"))).scalars().first()
+            assert r1.stock_quantity == 3 and r1.in_stock is True
+            assert r2.stock_quantity == 0 and r2.in_stock is False
+
+
+@pytest.mark.asyncio
+async def test_single_query_auth_revocation_and_suspension():
+    """Combined single-query auth guard enforces invalid JWT (401), persistent revocation (401), and DB suspension (403)."""
+    from fastapi import HTTPException
+    from fastapi.security import HTTPAuthorizationCredentials
+    from app.core.security import (
+        REVOKED_TOKENS,
+        create_access_token,
+        get_current_user_payload,
+        hash_token_for_revocation,
+    )
+    from app.models.base import RevokedToken
+
+    async with AsyncSessionLocal() as db:
+        u = User(
+            id="usr_auth_opt_1",
+            phone="9899990011",
+            name="Auth Opt User",
+            role="customer",
+            is_active=True,
+        )
+        existing = (await db.execute(select(User).where(User.id == u.id))).scalars().first()
+        if not existing:
+            db.add(u)
+        else:
+            existing.is_active = True
+        await db.commit()
+
+        tok = create_access_token({"sub": u.id, "role": "customer", "phone": u.phone})
+        creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=tok)
+        p = await get_current_user_payload(credentials=creds, db=db)
+        assert p["sub"] == u.id
+
+        # Invalid token fails fast with 401
+        with pytest.raises(HTTPException) as exc_inv:
+            await get_current_user_payload(
+                credentials=HTTPAuthorizationCredentials(scheme="Bearer", credentials="not.a.jwt"),
+                db=db,
+            )
+        assert exc_inv.value.status_code == 401
+
+        # Persistently revoked token (simulating fresh worker with empty in-memory REVOKED_TOKENS) -> 401
+        rev_tok = create_access_token({"sub": u.id, "role": "customer", "phone": u.phone})
+        db.add(RevokedToken(token_hash=hash_token_for_revocation(rev_tok), user_id=u.id))
+        await db.commit()
+        REVOKED_TOKENS.discard(rev_tok)
+        with pytest.raises(HTTPException) as exc_rev:
+            await get_current_user_payload(
+                credentials=HTTPAuthorizationCredentials(scheme="Bearer", credentials=rev_tok),
+                db=db,
+            )
+        assert exc_rev.value.status_code == 401
+        assert "revoked" in exc_rev.value.detail.lower()
+
+        # DB-suspended user -> 403 even with unrevoked valid JWT
+        target_u = (await db.execute(select(User).where(User.id == u.id))).scalars().first()
+        target_u.is_active = False
+        await db.commit()
+        with pytest.raises(HTTPException) as exc_susp:
+            await get_current_user_payload(credentials=creds, db=db)
+        assert exc_susp.value.status_code == 403
+        # Cleanup
+        target_u.is_active = True
+        await db.commit()
+
