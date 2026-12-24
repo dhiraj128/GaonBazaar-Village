@@ -453,6 +453,9 @@ class Settings(BaseSettings):
     # Enable strictly after Razorpay Support activates S2S JSON V2 on the live merchant account
     # and GET /api/v1/payments/diagnostic?probe_s2s_v2=1 confirms supported=true.
     RAZORPAY_S2S_JSON_V2_ENABLED: bool = False
+    # Optional isolated AI background-removal worker (NEVER runs ONNX inside the 512 MB API).
+    IMAGE_BG_WORKER_URL: Optional[str] = None
+    IMAGE_BG_WORKER_SECRET: str = ""
     
     # Cashfree SecureID KYC Configuration (must be supplied securely via env vars)
     CASHFREE_CLIENT_ID: str = ""

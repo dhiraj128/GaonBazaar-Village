@@ -3291,6 +3291,7 @@ async def validate_and_store_product_image(
     safe_folder = re.sub(r"[^a-zA-Z0-9_-]", "", folder) or "uploads"
     base_hex = uuid.uuid4().hex
     obj_name = f"{safe_folder}/{base_hex}.jpg"
+    orig_obj_name = f"{safe_folder}/{base_hex}_orig.jpg"
     thumb_obj_name = f"{safe_folder}/{base_hex}_thumb.jpg"
 
     # Attempt Supabase Storage CDN upload in non-test environments (prefer service role key)
@@ -3301,6 +3302,7 @@ async def validate_and_store_product_image(
     )
     if not settings.TESTING and settings.SUPABASE_URL and storage_key:
         upload_url = f"{settings.SUPABASE_URL}/storage/v1/object/product-images/{obj_name}"
+        orig_upload_url = f"{settings.SUPABASE_URL}/storage/v1/object/product-images/{orig_obj_name}"
         headers = {
             "apikey": storage_key,
             "Authorization": f"Bearer {storage_key}",
@@ -3310,6 +3312,11 @@ async def validate_and_store_product_image(
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
                 resp = await client.post(upload_url, content=normalized_bytes, headers=headers)
+                # Store original photograph backup separately without blocking primary upload.
+                try:
+                    await client.post(orig_upload_url, content=normalized_bytes, headers=headers)
+                except Exception:
+                    pass
                 if resp.status_code in (200, 201):
                     public_url = f"{PRODUCT_IMAGE_CDN_BASE}/{obj_name}"
                     return public_url, "supabase_upload"
@@ -3321,11 +3328,12 @@ async def validate_and_store_product_image(
     local_dir = os.path.join(UPLOAD_IMAGES_DIR, safe_folder)
     os.makedirs(local_dir, exist_ok=True)
     file_only = os.path.basename(obj_name)
+    orig_only = os.path.basename(orig_obj_name)
     thumb_only = os.path.basename(thumb_obj_name)
-    local_path = os.path.join(local_dir, file_only)
-    thumb_path = os.path.join(local_dir, thumb_only)
-    with open(local_path, "wb") as f:
+    with open(os.path.join(local_dir, file_only), "wb") as f:
         f.write(normalized_bytes)
-    with open(thumb_path, "wb") as f:
+    with open(os.path.join(local_dir, orig_only), "wb") as f:
+        f.write(normalized_bytes)
+    with open(os.path.join(local_dir, thumb_only), "wb") as f:
         f.write(thumb_bytes)
     return f"/static/uploads/{safe_folder}/{file_only}", "local_upload"

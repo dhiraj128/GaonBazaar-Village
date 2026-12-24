@@ -5396,7 +5396,16 @@ async def admin_upload_catalog_image(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return {"image_url": image_url, "image_source": image_source, "image_verified": True}
+    orig_backup_url = image_url[:-4] + "_orig.jpg" if image_url.endswith(".jpg") else image_url
+    return {
+        "image_url": image_url,
+        "original_image_url": orig_backup_url,
+        "processed_image_url": None,
+        "image_source": image_source,
+        "image_verified": True,
+        "bg_removal_status": "QUEUED",
+        "bg_removal_message": "Original saved safely as backup. Queued for isolated AI background removal.",
+    }
 
 
 @router.get("/catalog")

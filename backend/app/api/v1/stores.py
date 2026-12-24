@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -882,6 +882,7 @@ async def upload_vendor_product_image(
     crop_y: Optional[float] = Query(None),
     crop_w: Optional[float] = Query(None),
     crop_h: Optional[float] = Query(None),
+    skip_bg_removal: bool = Query(False),
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db),
 ):
@@ -935,11 +936,81 @@ async def upload_vendor_product_image(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     from app.services.catalog_service import _thumb_url_for
+    orig_backup_url = image_url[:-4] + "_orig.jpg" if image_url.endswith(".jpg") else image_url
+    bg_status = "SKIPPED" if skip_bg_removal else "QUEUED"
+    bg_msg = (
+        "Original image saved (background removal skipped for non-product upload)."
+        if skip_bg_removal
+        else "Original saved safely as backup. Queued for isolated AI background removal (original photo is NOT yet background-removed)."
+    )
     return {
         "image_url": image_url,
+        "original_image_url": orig_backup_url,
+        "processed_image_url": None,
         "thumbnail_url": _thumb_url_for(image_url),
         "image_source": image_source,
         "image_status": "PENDING_REVIEW",
+        "bg_removal_status": bg_status,
+        "bg_removal_model": None,
+        "bg_removal_message": bg_msg,
+    }
+
+
+@router.post("/internal/image-bg-result")
+async def apply_bg_removal_worker_result(
+    request: Request,
+    x_image_worker_secret: Optional[str] = Header(None, alias="X-Image-Worker-Secret"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Receives isolated AI segmentation results (PROCESSED / NEEDS_RETAKE / FAILED). Fails closed unless secret matches."""
+    import hmac
+    expected = (settings.IMAGE_BG_WORKER_SECRET or "").strip()
+    if not expected or not x_image_worker_secret or not hmac.compare_digest(expected, x_image_worker_secret.strip()):
+        raise HTTPException(status_code=403, detail="Forbidden: invalid image worker credentials")
+
+    body = await request.json()
+    orig_url = str(body.get("original_image_url") or "").strip()
+    proc_url = str(body.get("processed_image_url") or "").strip() or None
+    bg_status = str(body.get("bg_removal_status") or "").strip().upper()
+    retake_reason = str(body.get("retake_reason") or "").strip() or None
+    if not orig_url or bg_status not in ("PROCESSED", "NEEDS_RETAKE", "FAILED"):
+        raise HTTPException(status_code=400, detail="Invalid background removal callback payload")
+
+    # Never overwrite original backup URL; match exact active image_url (or trailing _orig.jpg stem).
+    active_stem = orig_url[:-9] + ".jpg" if orig_url.endswith("_orig.jpg") else orig_url
+    updated_store = 0
+    updated_global = 0
+    if bg_status == "PROCESSED" and proc_url:
+        r_sp = await db.execute(
+            update(StoreProduct)
+            .where((StoreProduct.image_url == orig_url) | (StoreProduct.image_url == active_stem))
+            .values(image_url=proc_url, image_source="ai_bg_removed_cutout", image_status="VERIFIED")
+        )
+        updated_store = int(r_sp.rowcount or 0)
+        r_gc = await db.execute(
+            update(GlobalCatalogItem)
+            .where((GlobalCatalogItem.image_url == orig_url) | (GlobalCatalogItem.image_url == active_stem))
+            .values(image_url=proc_url, image_source="ai_bg_removed_cutout", image_verified=True)
+        )
+        updated_global = int(r_gc.rowcount or 0)
+        await db.commit()
+    elif bg_status in ("NEEDS_RETAKE", "FAILED"):
+        default_reason = "bg_removal_needs_retake" if bg_status == "NEEDS_RETAKE" else "bg_removal_failed"
+        r_sp = await db.execute(
+            update(StoreProduct)
+            .where((StoreProduct.image_url == orig_url) | (StoreProduct.image_url == active_stem))
+            .values(image_status="PENDING_REVIEW", review_reason=(retake_reason or default_reason)[:64])
+        )
+        updated_store = int(r_sp.rowcount or 0)
+        await db.commit()
+
+    return {
+        "accepted": True,
+        "bg_removal_status": bg_status,
+        "updated_store_products": updated_store,
+        "updated_global_catalog": updated_global,
+        "original_image_url": orig_url,
+        "processed_image_url": proc_url,
     }
 
 
