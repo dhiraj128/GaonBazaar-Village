@@ -13,8 +13,12 @@ from __future__ import annotations
 import base64
 import html
 import io
+import json
 import os
 import sys
+import tempfile
+import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -154,8 +158,72 @@ def _cleanup_stray_alpha_blobs(rgba: Image.Image, min_ratio_of_largest: float = 
     }
 
 
-def _evaluate_cutout_quality(rgba: Image.Image) -> Dict[str, Any]:
-    """Computes honest quantitative quality metrics to decide PROCESSED vs NEEDS_RETAKE."""
+def _convex_hull_area(points: List[Tuple[int, int]]) -> float:
+    """Computes exact 2D convex hull area via Andrew's monotone chain (pure Python, zero cv2/scipy)."""
+    pts = sorted(set(points))
+    if len(pts) <= 2:
+        return 0.0
+
+    def cross(o: Tuple[int, int], a: Tuple[int, int], b: Tuple[int, int]) -> int:
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower: List[Tuple[int, int]] = []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    upper: List[Tuple[int, int]] = []
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    hull = lower[:-1] + upper[:-1]
+    if len(hull) < 3:
+        return 0.0
+    area2 = 0
+    n = len(hull)
+    for i in range(n):
+        x1, y1 = hull[i]
+        x2, y2 = hull[(i + 1) % n]
+        area2 += x1 * y2 - x2 * y1
+    return abs(area2) / 2.0
+
+
+def _binary_mask_solidity(binary_mask) -> float:
+    """Returns foreground_area / convex_hull_area in [0.0, 1.0] on a downsampled binary mask."""
+    import numpy as np
+
+    h, w = binary_mask.shape
+    scale = max(1, max(h, w) // 140)
+    small = binary_mask[::scale, ::scale]
+    fg_area = float(small.sum())
+    if fg_area <= 4.0:
+        return 0.0
+    # Extreme points per row are mathematically guaranteed to contain the full convex hull.
+    pts: List[Tuple[int, int]] = []
+    ys = np.where(small.any(axis=1))[0]
+    for y in ys:
+        xs = np.where(small[y])[0]
+        pts.append((int(xs[0]), int(y)))
+        if xs[-1] != xs[0]:
+            pts.append((int(xs[-1]), int(y)))
+    hull_area = _convex_hull_area(pts)
+    if hull_area <= 1.0:
+        return 0.0
+    return round(min(1.0, fg_area / hull_area), 3)
+
+
+def evaluate_zero_chop_gate(rgba: Image.Image) -> Dict[str, Any]:
+    """
+    Strict Zero-Chop Integrity Gate before approving a Tier 1 transparent cutout (`TIER1_CUTOUT`).
+    ONLY approves when the product is cleanly separated and 100% intact on all 4 sides.
+    Computes:
+      - fg_pct: foreground pixel coverage %
+      - border_pct: perimeter touching % across all 4 sides combined
+      - max_side_touch_pct: worst single-side border touching % (catches cropped packets & hands on one edge)
+      - solidity: whole-mask foreground_area / convex_hull_area (catches half-erased concave bites)
+      - min_component_solidity: lowest solidity among major kept components (supports 2-piece sets like box+tube)
+    """
     import numpy as np
 
     arr = np.array(rgba)
@@ -163,21 +231,666 @@ def _evaluate_cutout_quality(rgba: Image.Image) -> Dict[str, Any]:
     fg = alpha > 24
     h, w = fg.shape
     fg_pct = round(100.0 * float(fg.mean()), 1)
+
+    top_pct = 100.0 * float(fg[0, :].mean())
+    bot_pct = 100.0 * float(fg[h - 1, :].mean())
+    left_pct = 100.0 * float(fg[:, 0].mean())
+    right_pct = 100.0 * float(fg[:, w - 1].mean())
     border = np.concatenate([fg[0, :], fg[h - 1, :], fg[:, 0], fg[:, w - 1]])
     border_pct = round(100.0 * float(border.mean()), 1)
+    max_side_touch_pct = round(max(top_pct, bot_pct, left_pct, right_pct), 1)
+    side_touches = {
+        "top": round(top_pct, 1),
+        "bottom": round(bot_pct, 1),
+        "left": round(left_pct, 1),
+        "right": round(right_pct, 1),
+    }
 
-    retake_reason: Optional[str] = None
-    if fg_pct < 6.0:
-        retake_reason = "product_not_detected_or_too_small"
-    elif fg_pct > 92.0:
-        retake_reason = "background_not_separable_try_plain_surface"
-    elif border_pct > 45.0:
-        retake_reason = "clutter_or_product_touching_frame_edges"
+    solidity = _binary_mask_solidity(fg)
+
+    # Check per-component solidity on major components (>= 15% of largest) so clean multi-piece
+    # studio shots (e.g. Colgate box + tube side-by-side) pass while concave chewed packets fail.
+    scale = max(1, max(h, w) // 140)
+    small = fg[::scale, ::scale]
+    sh, sw = small.shape
+    labels = np.zeros((sh, sw), dtype=np.int32)
+    sizes: Dict[int, int] = {}
+    cur = 0
+    for sy in range(sh):
+        for sx in range(sw):
+            if small[sy, sx] and labels[sy, sx] == 0:
+                cur += 1
+                stack = [(sy, sx)]
+                labels[sy, sx] = cur
+                cnt = 0
+                while stack:
+                    cy, cx = stack.pop()
+                    cnt += 1
+                    for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+                        if 0 <= ny < sh and 0 <= nx < sw and small[ny, nx] and labels[ny, nx] == 0:
+                            labels[ny, nx] = cur
+                            stack.append((ny, nx))
+                sizes[cur] = cnt
+
+    min_comp_solidity = solidity
+    major_components = 0
+    if sizes:
+        max_sz = max(sizes.values())
+        comp_sols: List[float] = []
+        for cid, csz in sizes.items():
+            if csz >= max_sz * 0.15:
+                major_components += 1
+                comp_sols.append(_binary_mask_solidity(labels == cid))
+        if comp_sols:
+            min_comp_solidity = round(min(comp_sols), 3)
+
+    fallback_reason: Optional[str] = None
+    if fg_pct < 10.0:
+        fallback_reason = "foreground_too_small_possible_erasure"
+    elif fg_pct > 82.0:
+        fallback_reason = "background_too_close_to_product"
+    elif border_pct > 5.0:
+        fallback_reason = "excessive_border_contact_possible_clip"
+    elif max_side_touch_pct > 10.0:
+        fallback_reason = "packet_or_hand_touching_frame_edge"
+    elif major_components > 3:
+        fallback_reason = "fragmented_mask_cluttered_scene"
+    elif min_comp_solidity < 0.78:
+        fallback_reason = "low_mask_solidity_possible_chop"
 
     return {
         "fg_pct": fg_pct,
         "border_pct": border_pct,
-        "retake_reason": retake_reason,
+        "max_side_touch_pct": max_side_touch_pct,
+        "side_touches": side_touches,
+        "solidity": solidity,
+        "min_component_solidity": min_comp_solidity,
+        "major_components": major_components,
+        "gate_passed": fallback_reason is None,
+        "fallback_reason": fallback_reason,
+        # Backward-compat alias for callers inspecting retake_reason
+        "retake_reason": fallback_reason,
+    }
+
+
+def _evaluate_cutout_quality(rgba: Image.Image) -> Dict[str, Any]:
+    """Backward-compatible wrapper around the strict Zero-Chop Integrity Gate."""
+    return evaluate_zero_chop_gate(rgba)
+
+
+def enhance_studio_safe_tier2(
+    rgb: Image.Image,
+    *,
+    max_dim: int = 640,
+    output_format: str = "WEBP",
+    quality: int = 88,
+) -> Tuple[bytes, str]:
+    """
+    Tier 2 — Zero-Chop Studio Safe Fallback (`TIER2_ENHANCED`).
+    NEVER erases or crops a single product pixel:
+      1. Gentle clamped gray-world auto white-balance (blended 45% so brand colors stay authentic).
+      2. Subtle brightness/contrast/color normalization + mild unsharp-mask clarity.
+      3. Gentle outer-edge softening & calm subtle vignette so cluttered backgrounds recede while
+         the entire center product stays razor-sharp and 100% uncut.
+    """
+    import numpy as np
+    from PIL import ImageDraw
+
+    img = rgb.copy().convert("RGB")
+    img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+    w, h = img.size
+
+    # 1. Gentle clamped auto white-balance (never shifts vivid red/orange snack packets off-brand)
+    arr = np.asarray(img, dtype=np.float32)
+    means = arr.mean(axis=(0, 1))
+    gray = float(means.mean())
+    if gray > 15.0:
+        gains = np.clip(gray / np.maximum(means, 1.0), 0.92, 1.08)
+        balanced = np.clip(arr * gains, 0, 255)
+        arr = arr * 0.55 + balanced * 0.45
+    img = Image.fromarray(arr.astype(np.uint8), "RGB")
+
+    # 2. Gentle brightness/contrast/saturation + mild unsharp mask
+    auto_c = ImageOps.autocontrast(img, cutoff=0.5)
+    img = Image.blend(img, auto_c, alpha=0.30)
+    img = ImageEnhance.Brightness(img).enhance(1.03)
+    img = ImageEnhance.Contrast(img).enhance(1.06)
+    img = ImageEnhance.Color(img).enhance(1.04)
+    img = img.filter(ImageFilter.UnsharpMask(radius=0.9, percent=48, threshold=3))
+
+    # 3. Subtle outer edge softening & gentle vignette (center 76% stays 100% sharp & unaltered)
+    blur_r = max(4.0, min(w, h) * 0.018)
+    blurred = img.filter(ImageFilter.GaussianBlur(radius=blur_r))
+    # Build smooth rounded-rectangle focus mask (255 = sharp center, 0 = calm softened outer ring)
+    mask = Image.new("L", (w, h), 0)
+    mx, my = int(w * 0.07), int(h * 0.07)
+    rad = max(12, int(min(w, h) * 0.14))
+    ImageDraw.Draw(mask).rounded_rectangle([mx, my, max(mx + 2, w - mx), max(my + 2, h - my)], radius=rad, fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(radius=max(10.0, min(w, h) * 0.065)))
+
+    # Keep outer ring slightly softer (50% blur blend) + calm ~7% edge softening vignette
+    soft_edge = Image.blend(img, blurred, alpha=0.52)
+    soft_edge = ImageEnhance.Brightness(soft_edge).enhance(0.94)
+    final_img = Image.composite(img, soft_edge, mask)
+
+    buf = io.BytesIO()
+    fmt = output_format.upper()
+    if fmt == "JPG" or fmt == "JPEG":
+        final_img.save(buf, format="JPEG", quality=quality, optimize=True)
+        return buf.getvalue(), "jpg"
+    final_img.save(buf, format="WEBP", quality=quality, method=4)
+    return buf.getvalue(), "webp"
+
+
+_GEMINI_DAILY_LOCK = threading.Lock()
+_DEFAULT_GEMINI_EDIT_MODEL = "gemini-3.1-flash-lite-image"
+_GEMINI_REPAIR_PROMPT = (
+    "Remove all human hands, fingers, shoes, feet, floors, shelves, tables, walls, and shop clutter completely. "
+    "Place ONLY the exact original product packet centered on a pure solid flat #FFFFFF white studio background "
+    "with generous white margin on all four sides. "
+    "Keep the exact original product shape, colors, brand name, logo, printed text, weight label, and graphics "
+    "100% unchanged and legible. Do not invent a different product, do not alter any text or logo, and do not crop any corner."
+)
+
+
+def _gemini_usage_state_path() -> Path:
+    custom = (os.getenv("GEMINI_IMAGE_EDIT_STATE_FILE") or "").strip()
+    if custom:
+        return Path(custom)
+    return Path(tempfile.gettempdir()) / "gb_gemini_image_edit_daily_cap.json"
+
+
+def _get_gemini_daily_cap() -> int:
+    raw = (os.getenv("MAX_GEMINI_IMAGE_EDITS_PER_DAY") or "20").strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 20
+
+
+def _read_gemini_daily_count_unlocked(today_utc: str) -> int:
+    path = _gemini_usage_state_path()
+    try:
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if data.get("date_utc") == today_utc:
+                return int(data.get("count") or 0)
+    except Exception:
+        pass
+    return 0
+
+
+def _try_reserve_gemini_edit_slot() -> Tuple[bool, int, int, Optional[str]]:
+    """Atomically checks & reserves 1 daily Gemini image-edit slot under MAX_GEMINI_IMAGE_EDITS_PER_DAY."""
+    cap = _get_gemini_daily_cap()
+    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    with _GEMINI_DAILY_LOCK:
+        cur = _read_gemini_daily_count_unlocked(today_utc)
+        if cap <= 0 or cur >= cap:
+            return False, cur, cap, "gemini_daily_cap_reached"
+        next_count = cur + 1
+        path = _gemini_usage_state_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps({"date_utc": today_utc, "count": next_count, "cap": cap}),
+                encoding="utf-8",
+            )
+        except Exception:
+            # Never overspend if state file cannot be persisted cleanly.
+            return False, cur, cap, "gemini_cap_state_write_failed"
+        return True, next_count, cap, None
+
+
+def _extract_gemini_image_bytes(resp_json: Dict[str, Any]) -> Optional[bytes]:
+    """Extracts base64 image bytes from Gemini Interactions API response (steps[].content[] or outputs[])."""
+    # Standard Interactions API schema: steps -> model_output -> content[] -> type="image"
+    for step in resp_json.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        if step.get("type") not in ("model_output", None):
+            continue
+        for item in step.get("content") or []:
+            if isinstance(item, dict) and item.get("type") == "image" and item.get("data"):
+                return base64.b64decode(item["data"])
+    # Alternate/legacy outputs[] shape
+    for item in resp_json.get("outputs") or []:
+        if isinstance(item, dict) and item.get("type") == "image" and item.get("data"):
+            return base64.b64decode(item["data"])
+    return None
+
+
+def repair_messy_photo_with_gemini(
+    rgb: Image.Image,
+    *,
+    timeout_s: float = 45.0,
+) -> Tuple[Optional[Image.Image], Dict[str, Any]]:
+    """
+    Hybrid Tier 2a messy-photo repair via Gemini Image Editing REST API (`httpx`, no SDK bloat).
+    STRICTLY reads dedicated `IMAGE_EDIT_GEMINI_API_KEY` — NEVER reads `GEMINI_API_KEY` or Bolo keys.
+    Enforces hard daily safety cap `MAX_GEMINI_IMAGE_EDITS_PER_DAY` (default 20).
+    Returns `(cleaned_white_bg_rgb | None, metadata)`.
+    """
+    api_key = (os.getenv("IMAGE_EDIT_GEMINI_API_KEY") or "").strip()
+    model = (os.getenv("IMAGE_EDIT_GEMINI_MODEL") or _DEFAULT_GEMINI_EDIT_MODEL).strip() or _DEFAULT_GEMINI_EDIT_MODEL
+    cap = _get_gemini_daily_cap()
+    if not api_key:
+        return None, {
+            "gemini_used": False,
+            "gemini_model": model,
+            "gemini_daily_cap": cap,
+            "gemini_reason": "image_edit_gemini_api_key_not_set",
+        }
+
+    ok_slot, used_today, cap, cap_err = _try_reserve_gemini_edit_slot()
+    if not ok_slot:
+        return None, {
+            "gemini_used": False,
+            "gemini_model": model,
+            "gemini_edits_today": used_today,
+            "gemini_daily_cap": cap,
+            "gemini_reason": cap_err or "gemini_daily_cap_reached",
+        }
+
+    import httpx
+
+    work_img = rgb.copy().convert("RGB")
+    work_img.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    work_img.save(buf, format="JPEG", quality=92)
+    img_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    payload = {
+        "model": model,
+        "store": False,
+        "input": [
+            {"type": "text", "text": _GEMINI_REPAIR_PROMPT},
+            {"type": "image", "mime_type": "image/jpeg", "data": img_b64},
+        ],
+        "response_modalities": ["image"],
+        "response_format": {
+            "type": "image",
+            "aspect_ratio": "1:1",
+            "image_size": "1K",
+        },
+    }
+
+    try:
+        with httpx.Client(timeout=timeout_s) as client:
+            resp = client.post(
+                "https://generativelanguage.googleapis.com/v1beta/interactions",
+                headers={
+                    "x-goog-api-key": api_key,
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+        if resp.status_code != 200:
+            return None, {
+                "gemini_used": True,
+                "gemini_model": model,
+                "gemini_edits_today": used_today,
+                "gemini_daily_cap": cap,
+                "gemini_reason": f"gemini_http_{resp.status_code}",
+            }
+        out_bytes = _extract_gemini_image_bytes(resp.json())
+        if not out_bytes:
+            return None, {
+                "gemini_used": True,
+                "gemini_model": model,
+                "gemini_edits_today": used_today,
+                "gemini_daily_cap": cap,
+                "gemini_reason": "gemini_empty_image_response",
+            }
+        with Image.open(io.BytesIO(out_bytes)) as gem_im:
+            cleaned = gem_im.convert("RGB")
+        return cleaned, {
+            "gemini_used": True,
+            "gemini_model": model,
+            "gemini_edits_today": used_today,
+            "gemini_daily_cap": cap,
+            "gemini_reason": None,
+        }
+    except Exception as exc:
+        return None, {
+            "gemini_used": True,
+            "gemini_model": model,
+            "gemini_edits_today": used_today,
+            "gemini_daily_cap": cap,
+            "gemini_reason": f"gemini_error:{exc.__class__.__name__}",
+        }
+
+
+def _render_cutout_bytes(
+    cut_rgba: Image.Image,
+    *,
+    size: int,
+    padding_pct: float,
+    add_shadow: bool,
+    tier1_format: str,
+) -> Tuple[Optional[bytes], Optional[str], Optional[List[int]]]:
+    alpha = cut_rgba.split()[-1]
+    bbox = alpha.point(lambda a: 255 if a > 20 else 0).getbbox()
+    if not bbox:
+        return None, None, None
+    cropped = cut_rgba.crop(bbox)
+    pad = max(0.05, min(0.18, float(padding_pct)))
+    inner = max(64, int(round(size * (1.0 - 2.0 * pad))))
+    cropped.thumbnail((inner, inner), Image.Resampling.LANCZOS)
+    px = (size - cropped.width) // 2
+    py = (size - cropped.height) // 2
+    canvas = _add_subtle_contact_shadow(size, cropped, px, py) if add_shadow else Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    if not add_shadow:
+        canvas.paste(cropped, (px, py), cropped)
+    buf = io.BytesIO()
+    fmt = tier1_format.upper()
+    if fmt == "WEBP":
+        canvas.save(buf, format="WEBP", quality=90, method=4)
+        ext = "webp"
+    else:
+        canvas.save(buf, format="PNG", optimize=True)
+        ext = "png"
+    return buf.getvalue(), ext, list(bbox)
+
+
+def _call_removebg_api(jpg_bytes: bytes, api_key: str, timeout_s: float = 20.0) -> Tuple[Optional[Image.Image], Optional[str]]:
+    import httpx
+
+    try:
+        with httpx.Client(timeout=timeout_s) as client:
+            resp = client.post(
+                "https://api.remove.bg/v1.0/removebg",
+                headers={"X-Api-Key": api_key},
+                files={"image_file": ("product.jpg", jpg_bytes, "image/jpeg")},
+                data={"size": "preview", "format": "png", "type": "product"},
+            )
+        if resp.status_code in (402, 403, 429):
+            return None, f"remove_bg_quota_or_error:http_{resp.status_code}"
+        if resp.status_code != 200 or not resp.content:
+            return None, f"remove_bg_quota_or_error:http_{resp.status_code}"
+        with Image.open(io.BytesIO(resp.content)) as im:
+            return im.convert("RGBA"), None
+    except Exception as exc:
+        return None, f"remove_bg_quota_or_error:{exc.__class__.__name__}"
+
+
+def _call_clipdrop_api(jpg_bytes: bytes, api_key: str, timeout_s: float = 20.0) -> Tuple[Optional[Image.Image], Optional[str]]:
+    import httpx
+
+    try:
+        with httpx.Client(timeout=timeout_s) as client:
+            resp = client.post(
+                "https://clipdrop-api.co/remove-background/v1",
+                headers={"x-api-key": api_key},
+                files={"image_file": ("product.jpg", jpg_bytes, "image/jpeg")},
+            )
+        if resp.status_code in (402, 403, 429):
+            return None, f"clipdrop_quota_or_error:http_{resp.status_code}"
+        if resp.status_code != 200 or not resp.content:
+            return None, f"clipdrop_quota_or_error:http_{resp.status_code}"
+        with Image.open(io.BytesIO(resp.content)) as im:
+            return im.convert("RGBA"), None
+    except Exception as exc:
+        return None, f"clipdrop_quota_or_error:{exc.__class__.__name__}"
+
+
+def _call_photoroom_api(jpg_bytes: bytes, api_key: str, timeout_s: float = 20.0) -> Tuple[Optional[Image.Image], Optional[str]]:
+    import httpx
+
+    try:
+        with httpx.Client(timeout=timeout_s) as client:
+            resp = client.post(
+                "https://sdk.photoroom.com/v1/segment",
+                headers={"x-api-key": api_key},
+                files={"image_file": ("product.jpg", jpg_bytes, "image/jpeg")},
+                data={"format": "png"},
+            )
+        if resp.status_code in (402, 403, 429):
+            return None, f"photoroom_quota_or_error:http_{resp.status_code}"
+        if resp.status_code != 200 or not resp.content:
+            return None, f"photoroom_quota_or_error:http_{resp.status_code}"
+        with Image.open(io.BytesIO(resp.content)) as im:
+            return im.convert("RGBA"), None
+    except Exception as exc:
+        return None, f"photoroom_quota_or_error:{exc.__class__.__name__}"
+
+
+def _passes_api_cutout_gate(gate: Dict[str, Any], provider: str = "") -> bool:
+    """Zero-Chop Gate for external API PNG masks.
+    Commercial Photoroom cutouts are NOT rejected solely for touching frame borders
+    (real vendor photos naturally touch 1-2 edges); only reject broken/erased masks."""
+    if provider == "photoroom":
+        return (
+            8.0 <= float(gate.get("fg_pct") or 0.0) <= 92.0
+            and float(gate.get("min_component_solidity") or 0.0) >= 0.70
+        )
+    if gate.get("gate_passed"):
+        return True
+    return (
+        10.0 <= float(gate.get("fg_pct") or 0.0) <= 88.0
+        and float(gate.get("border_pct") or 100.0) <= 8.0
+        and float(gate.get("min_component_solidity") or 0.0) >= 0.80
+        and int(gate.get("major_components") or 99) <= 3
+    )
+
+
+def _run_free_api_waterfall(
+    rgb: Image.Image,
+    *,
+    timeout_s: float = 20.0,
+) -> Tuple[Optional[Image.Image], Optional[str], Optional[Dict[str, Any]], Dict[str, Any], List[Dict[str, Any]]]:
+    """
+    Ordered Rs-0 free-tier API fallback waterfall (lightweight httpx REST only, zero new SDKs):
+      1. Remove.bg (`REMOVE_BG_API_KEY`)
+      2. ClipDrop (`CLIPDROP_API_KEY`)
+      3. Photoroom (`PHOTOROOM_API_KEY`)
+    Every returned PNG mask must pass the Zero-Chop Integrity Gate before acceptance.
+    """
+    providers = [
+        ("removebg", "REMOVE_BG_API_KEY", _call_removebg_api),
+        ("clipdrop", "CLIPDROP_API_KEY", _call_clipdrop_api),
+        ("photoroom", "PHOTOROOM_API_KEY", _call_photoroom_api),
+    ]
+    buf = io.BytesIO()
+    work = rgb.copy().convert("RGB")
+    work.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+    work.save(buf, format="JPEG", quality=90)
+    jpg_bytes = buf.getvalue()
+
+    attempts: List[Dict[str, Any]] = []
+    for name, env_var, fn in providers:
+        key = (os.getenv(env_var) or "").strip()
+        if not key:
+            attempts.append({"provider": name, "status": "skipped", "reason": f"{env_var.lower()}_not_set"})
+            continue
+        rgba, err = fn(jpg_bytes, key, timeout_s=timeout_s)
+        if err is not None or rgba is None:
+            attempts.append({"provider": name, "status": "failed", "reason": err or f"{name}_quota_or_error"})
+            continue
+        rgba, comp_meta = _cleanup_stray_alpha_blobs(rgba)
+        api_gate = evaluate_zero_chop_gate(rgba)
+        if _passes_api_cutout_gate(api_gate, provider=name):
+            attempts.append({"provider": name, "status": "accepted", "reason": None})
+            return rgba, name, api_gate, comp_meta, attempts
+        attempts.append({
+            "provider": name,
+            "status": "gate_rejected",
+            "reason": api_gate.get("fallback_reason") or "zero_chop_gate_failed",
+        })
+    return None, None, None, {}, attempts
+
+
+def process_zero_chop_image(
+    raw_bytes: bytes,
+    *,
+    primary_model: str = "u2net",
+    size: int = 512,
+    padding_pct: float = 0.09,
+    add_shadow: bool = True,
+    tier1_format: str = "PNG",
+    tier2_format: str = "WEBP",
+    enable_gemini_repair: bool = True,
+) -> Tuple[Optional[bytes], Dict[str, Any]]:
+    """
+    Hybrid Zero-Chop Product Image Pipeline:
+      - TIER1_CUTOUT (Rs 0): EXIF orient + letterbox-only white-bar trim + u2net + strict
+        Zero-Chop Integrity Gate -> crisp transparent RGBA `_cutout.png`.
+      - TIER2_GEMINI_REPAIR (messy photos ONLY, capped by MAX_GEMINI_IMAGE_EDITS_PER_DAY=20):
+        Uses dedicated `IMAGE_EDIT_GEMINI_API_KEY` (never touches Bolo's `GEMINI_API_KEY`) to remove
+        hands/shoes/floor/clutter onto pure white, then runs `u2net` -> transparent `_cutout.png`.
+      - TIER2_ENHANCED (Rs 0 automatic safety net): Triggered when Gemini key is missing, daily cap
+        is hit, API fails, or post-Gemini cutout check fails -> discards bad masks, enhances intact
+        original as `_enhanced.webp` (0% packet damage, never blocks vendor uploads).
+    """
+    if not raw_bytes or len(raw_bytes) < 256:
+        return None, {
+            "bg_removal_status": "FAILED",
+            "pipeline_tier": None,
+            "retake_reason": "empty_or_tiny_image",
+        }
+
+    with Image.open(io.BytesIO(raw_bytes)) as src:
+        orig_size = f"{src.size[0]}x{src.size[1]}"
+        rgb = pretrim_white_canvas(ImageOps.exif_transpose(src).convert("RGB"))
+        rgb.thumbnail((800, 800), Image.Resampling.LANCZOS)
+
+    # Attempt Tier 1 (Rs 0 u2net) first for every upload.
+    gate: Dict[str, Any] = {
+        "gate_passed": False,
+        "fallback_reason": "rembg_not_installed_in_worker",
+    }
+    chosen_tier1_cut: Optional[Image.Image] = None
+    comp_meta: Dict[str, Any] = {}
+
+    if is_rembg_available():
+        try:
+            remove_fn, sess = _get_rembg_session(primary_model)
+            cut = remove_fn(rgb, session=sess, post_process_mask=True).convert("RGBA")
+            cut, comp_meta = _cleanup_stray_alpha_blobs(cut)
+            gate = evaluate_zero_chop_gate(cut)
+            if gate["gate_passed"]:
+                chosen_tier1_cut = cut
+        except Exception as exc:
+            gate = {
+                "gate_passed": False,
+                "fallback_reason": f"segmentation_error:{exc.__class__.__name__}",
+            }
+
+    # --- TIER 1 APPROVED: Clean Transparent Cutout (Rs 0) ---
+    if chosen_tier1_cut is not None:
+        out_bytes, ext, bbox = _render_cutout_bytes(
+            chosen_tier1_cut, size=size, padding_pct=padding_pct, add_shadow=add_shadow, tier1_format=tier1_format
+        )
+        if out_bytes is not None and ext is not None:
+            return out_bytes, {
+                "bg_removal_status": "PROCESSED",
+                "pipeline_tier": "TIER1_CUTOUT",
+                "bg_removal_model": primary_model,
+                "gemini_used": False,
+                "output_ext": ext,
+                "output_suffix": f"_cutout.{ext}",
+                "transparent": True,
+                "shadow_added": bool(add_shadow),
+                "output_bytes": len(out_bytes),
+                "original_size": orig_size,
+                "trimmed_bbox": bbox,
+                "integrity_gate": gate,
+                **gate,
+                **comp_meta,
+            }
+        gate = {"gate_passed": False, "fallback_reason": "empty_alpha_mask"}
+
+    # --- TIER 2a: Multi-Provider Rs-0 Free API Waterfall (Remove.bg -> ClipDrop -> Photoroom) ---
+    api_rgba, api_provider, api_gate, api_comp, provider_attempts = _run_free_api_waterfall(rgb)
+    if api_rgba is not None and api_provider is not None:
+        out_bytes, ext, bbox = _render_cutout_bytes(
+            api_rgba, size=size, padding_pct=padding_pct, add_shadow=add_shadow, tier1_format=tier1_format
+        )
+        if out_bytes is not None and ext is not None:
+            return out_bytes, {
+                "bg_removal_status": "PROCESSED",
+                "pipeline_tier": "TIER2_API_CUTOUT",
+                "bg_removal_model": api_provider,
+                "gemini_used": False,
+                "output_ext": ext,
+                "output_suffix": f"_cutout.{ext}",
+                "transparent": True,
+                "shadow_added": bool(add_shadow),
+                "output_bytes": len(out_bytes),
+                "original_size": orig_size,
+                "trimmed_bbox": bbox,
+                "integrity_gate": gate,
+                "post_api_gate": api_gate,
+                "provider_attempts": provider_attempts,
+                "fallback_reason": gate.get("fallback_reason"),
+                **(api_gate or {}),
+                **api_comp,
+            }
+
+    # --- TIER 2b (Provider 4): Optional Gemini Messy-Photo Repair -> u2net Transparent Cutout ---
+    gemini_meta: Dict[str, Any] = {"gemini_used": False, "gemini_reason": "disabled"}
+    if enable_gemini_repair and is_rembg_available():
+        gem_white_rgb, gemini_meta = repair_messy_photo_with_gemini(rgb)
+        if gem_white_rgb is not None:
+            try:
+                remove_fn, sess = _get_rembg_session(primary_model)
+                gem_cut = remove_fn(gem_white_rgb, session=sess, post_process_mask=True).convert("RGBA")
+                gem_cut, gem_comp = _cleanup_stray_alpha_blobs(gem_cut)
+                gem_gate = evaluate_zero_chop_gate(gem_cut)
+                # After Gemini places the product cleanly on solid white, accept if intact (or very clean border).
+                if gem_gate["gate_passed"] or (
+                    10.0 <= gem_gate["fg_pct"] <= 88.0 and gem_gate["border_pct"] <= 8.0 and gem_gate["min_component_solidity"] >= 0.72
+                ):
+                    out_bytes, ext, bbox = _render_cutout_bytes(
+                        gem_cut, size=size, padding_pct=padding_pct, add_shadow=add_shadow, tier1_format=tier1_format
+                    )
+                    if out_bytes is not None and ext is not None:
+                        provider_attempts.append({"provider": "gemini", "status": "accepted", "reason": None})
+                        return out_bytes, {
+                            "bg_removal_status": "PROCESSED",
+                            "pipeline_tier": "TIER2_GEMINI_REPAIR",
+                            "bg_removal_model": f"gemini_edit:{gemini_meta.get('gemini_model')}+{primary_model}",
+                            "output_ext": ext,
+                            "output_suffix": f"_cutout.{ext}",
+                            "transparent": True,
+                            "shadow_added": bool(add_shadow),
+                            "output_bytes": len(out_bytes),
+                            "original_size": orig_size,
+                            "trimmed_bbox": bbox,
+                            "integrity_gate": gate,
+                            "post_gemini_gate": gem_gate,
+                            "provider_attempts": provider_attempts,
+                            "fallback_reason": gate.get("fallback_reason"),
+                            **gemini_meta,
+                            **gem_comp,
+                        }
+                gemini_meta["gemini_reason"] = f"post_gemini_gate_failed:{gem_gate.get('fallback_reason')}"
+            except Exception as exc:
+                gemini_meta["gemini_reason"] = f"post_gemini_u2net_error:{exc.__class__.__name__}"
+        provider_attempts.append({
+            "provider": "gemini",
+            "status": "skipped" if not gemini_meta.get("gemini_used") else "failed",
+            "reason": gemini_meta.get("gemini_reason"),
+        })
+
+    # --- TIER 2c: Automatic Pillow Studio Safe Fallback (Rs 0 unlimited, 0% product loss) ---
+    enh_bytes, enh_ext = enhance_studio_safe_tier2(rgb, max_dim=max(512, size), output_format=tier2_format)
+    return enh_bytes, {
+        "bg_removal_status": "PROCESSED",
+        "pipeline_tier": "TIER2_ENHANCED",
+        "bg_removal_model": "pillow_zero_chop_tier2",
+        "output_ext": enh_ext,
+        "output_suffix": f"_enhanced.{enh_ext}",
+        "transparent": False,
+        "shadow_added": False,
+        "output_bytes": len(enh_bytes),
+        "original_size": orig_size,
+        "integrity_gate": gate,
+        "provider_attempts": provider_attempts,
+        "fallback_reason": gate.get("fallback_reason"),
+        **gemini_meta,
+        **{k: v for k, v in gate.items() if k not in ("retake_reason",)},
+        **comp_meta,
     }
 
 

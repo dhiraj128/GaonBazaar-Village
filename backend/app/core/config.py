@@ -454,6 +454,7 @@ class Settings(BaseSettings):
     # and GET /api/v1/payments/diagnostic?probe_s2s_v2=1 confirms supported=true.
     RAZORPAY_S2S_JSON_V2_ENABLED: bool = False
     # Optional isolated AI background-removal worker (NEVER runs ONNX inside the 512 MB API).
+    BG_WORKER_URL: Optional[str] = None
     IMAGE_BG_WORKER_URL: Optional[str] = None
     IMAGE_BG_WORKER_SECRET: str = ""
     

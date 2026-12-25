@@ -1,5 +1,7 @@
+import asyncio
 import base64
 import json
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -66,7 +68,38 @@ from app.services.payout_service import (
 from app.services.pricing_service import compute_item_pricing
 from pydantic import BaseModel
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Stores & Products"])
+_BG_WORKER_TASKS: set[asyncio.Task] = set()
+
+
+async def _dispatch_bg_worker_job(
+    worker_base_url: str,
+    worker_secret: str,
+    *,
+    source_url: str,
+    original_image_url: str,
+    folder: str,
+    callback_url: str,
+) -> None:
+    """Fire-and-forget trigger for the isolated Zero-Chop worker (e.g. HF Space).
+    Runs in a detached background task with safe error swallowing so Render never blocks or fails if asleep."""
+    try:
+        target = f"{worker_base_url.rstrip('/')}/process"
+        headers = {"Content-Type": "application/json"}
+        if worker_secret:
+            headers["X-Image-Worker-Secret"] = worker_secret
+        payload = {
+            "source_url": source_url,
+            "original_image_url": original_image_url,
+            "folder": folder,
+            "callback_url": callback_url,
+        }
+        timeout = httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=5.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            await client.post(target, json=payload, headers=headers)
+    except Exception as exc:
+        logger.warning("Zero-Chop worker dispatch skipped/unreachable (%s): %s", worker_base_url, exc.__class__.__name__)
 
 
 def _parse_operating_hours(raw_json: Optional[str]) -> dict:
@@ -939,10 +972,31 @@ async def upload_vendor_product_image(
     orig_backup_url = image_url[:-4] + "_orig.jpg" if image_url.endswith(".jpg") else image_url
     bg_status = "SKIPPED" if skip_bg_removal else "QUEUED"
     bg_msg = (
-        "Original image saved (background removal skipped for non-product upload)."
+        "Photo saved safely."
         if skip_bg_removal
-        else "Original saved safely as backup. Queued for isolated AI background removal (original photo is NOT yet background-removed)."
+        else "Photo saved safely as backup. Auto-enhancing in the background."
     )
+
+    worker_url = (settings.BG_WORKER_URL or settings.IMAGE_BG_WORKER_URL or "").strip()
+    if not skip_bg_removal and worker_url and image_url.startswith(("http://", "https://")):
+        base_host = str(request.base_url).rstrip("/")
+        x_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        if x_proto == "https" and base_host.startswith("http://"):
+            base_host = "https://" + base_host[len("http://"):]
+        callback_url = f"{base_host}{settings.API_V1_STR}/internal/image-bg-result"
+        task = asyncio.create_task(
+            _dispatch_bg_worker_job(
+                worker_url,
+                (settings.IMAGE_BG_WORKER_SECRET or "").strip(),
+                source_url=image_url,
+                original_image_url=orig_backup_url,
+                folder=f"vendor_{store.id}",
+                callback_url=callback_url,
+            )
+        )
+        _BG_WORKER_TASKS.add(task)
+        task.add_done_callback(_BG_WORKER_TASKS.discard)
+
     return {
         "image_url": image_url,
         "original_image_url": orig_backup_url,
@@ -951,6 +1005,7 @@ async def upload_vendor_product_image(
         "image_source": image_source,
         "image_status": "PENDING_REVIEW",
         "bg_removal_status": bg_status,
+        "pipeline_tier": None,
         "bg_removal_model": None,
         "bg_removal_message": bg_msg,
     }
@@ -962,7 +1017,7 @@ async def apply_bg_removal_worker_result(
     x_image_worker_secret: Optional[str] = Header(None, alias="X-Image-Worker-Secret"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Receives isolated AI segmentation results (PROCESSED / NEEDS_RETAKE / FAILED). Fails closed unless secret matches."""
+    """Receives isolated Two-Tier Zero-Chop worker results (TIER1_CUTOUT / TIER2_ENHANCED). Fails closed unless secret matches."""
     import hmac
     expected = (settings.IMAGE_BG_WORKER_SECRET or "").strip()
     if not expected or not x_image_worker_secret or not hmac.compare_digest(expected, x_image_worker_secret.strip()):
@@ -972,7 +1027,8 @@ async def apply_bg_removal_worker_result(
     orig_url = str(body.get("original_image_url") or "").strip()
     proc_url = str(body.get("processed_image_url") or "").strip() or None
     bg_status = str(body.get("bg_removal_status") or "").strip().upper()
-    retake_reason = str(body.get("retake_reason") or "").strip() or None
+    pipeline_tier = str(body.get("pipeline_tier") or "").strip().upper() or None
+    retake_reason = str(body.get("retake_reason") or body.get("fallback_reason") or "").strip() or None
     if not orig_url or bg_status not in ("PROCESSED", "NEEDS_RETAKE", "FAILED"):
         raise HTTPException(status_code=400, detail="Invalid background removal callback payload")
 
@@ -981,16 +1037,29 @@ async def apply_bg_removal_worker_result(
     updated_store = 0
     updated_global = 0
     if bg_status == "PROCESSED" and proc_url:
+        img_source = (
+            "ai_zero_chop_tier1"
+            if pipeline_tier == "TIER1_CUTOUT"
+            else (
+                "ai_zero_chop_tier2_api"
+                if pipeline_tier == "TIER2_API_CUTOUT"
+                else (
+                    "ai_zero_chop_tier2_gemini"
+                    if pipeline_tier == "TIER2_GEMINI_REPAIR"
+                    else ("ai_zero_chop_tier2" if pipeline_tier == "TIER2_ENHANCED" else "ai_bg_removed_cutout")
+                )
+            )
+        )
         r_sp = await db.execute(
             update(StoreProduct)
             .where((StoreProduct.image_url == orig_url) | (StoreProduct.image_url == active_stem))
-            .values(image_url=proc_url, image_source="ai_bg_removed_cutout", image_status="VERIFIED")
+            .values(image_url=proc_url, image_source=img_source, image_status="VERIFIED")
         )
         updated_store = int(r_sp.rowcount or 0)
         r_gc = await db.execute(
             update(GlobalCatalogItem)
             .where((GlobalCatalogItem.image_url == orig_url) | (GlobalCatalogItem.image_url == active_stem))
-            .values(image_url=proc_url, image_source="ai_bg_removed_cutout", image_verified=True)
+            .values(image_url=proc_url, image_source=img_source, image_verified=True)
         )
         updated_global = int(r_gc.rowcount or 0)
         await db.commit()
@@ -1007,6 +1076,7 @@ async def apply_bg_removal_worker_result(
     return {
         "accepted": True,
         "bg_removal_status": bg_status,
+        "pipeline_tier": pipeline_tier,
         "updated_store_products": updated_store,
         "updated_global_catalog": updated_global,
         "original_image_url": orig_url,
