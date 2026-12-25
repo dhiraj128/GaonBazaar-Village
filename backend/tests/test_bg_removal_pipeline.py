@@ -214,10 +214,15 @@ def test_zero_chop_never_blocks_blank_or_cluttered_image():
     assert meta["pipeline_tier"] == "TIER2_ENHANCED"
     assert meta["output_suffix"] == "_enhanced.webp"
 
-    # Legacy strict cutout helper still rejects solid blank frames cleanly.
+    # Legacy strict cutout helper rejects solid blank frames when rembg is installed,
+    # or reports rembg_not_installed_in_worker on lean CI/Render runners.
     cut_bytes, cut_meta = process_product_cutout_rgba(buf.getvalue())
     assert cut_bytes is None
-    assert cut_meta["bg_removal_status"] == "NEEDS_RETAKE"
+    if studio_image_utils.is_rembg_available():
+        assert cut_meta["bg_removal_status"] == "NEEDS_RETAKE"
+    else:
+        assert cut_meta["bg_removal_status"] == "FAILED"
+        assert cut_meta["retake_reason"] == "rembg_not_installed_in_worker"
 
 
 def test_worker_refuses_to_overwrite_orig_backup():
@@ -300,7 +305,13 @@ def test_gemini_repair_never_reads_bolo_key_and_enforces_daily_cap(monkeypatch, 
     assert meta_capped["gemini_reason"] == "gemini_daily_cap_reached"
     assert len(seen_headers) == 1
 
-    # Full hybrid pipeline falls back cleanly to TIER2_ENHANCED when cap is hit.
+    # Full hybrid pipeline falls back cleanly to TIER2_ENHANCED when cap is hit (even on CI without rembg).
+    monkeypatch.setattr(studio_image_utils, "is_rembg_available", lambda: True)
+    monkeypatch.setattr(
+        studio_image_utils,
+        "_get_rembg_session",
+        lambda *_a, **_k: (lambda img, **_kw: Image.new("RGBA", img.size, (10, 10, 10, 255)), None),
+    )
     raw_buf = io.BytesIO()
     sample.save(raw_buf, format="JPEG")
     out_bytes, hybrid_meta = process_zero_chop_image(raw_buf.getvalue())
@@ -336,6 +347,12 @@ def test_gemini_repair_error_falls_back_to_tier2_enhanced(monkeypatch, tmp_path)
 
     import httpx
     monkeypatch.setattr(httpx, "Client", ErrClient)
+    monkeypatch.setattr(studio_image_utils, "is_rembg_available", lambda: True)
+    monkeypatch.setattr(
+        studio_image_utils,
+        "_get_rembg_session",
+        lambda *_a, **_k: (lambda img, **_kw: Image.new("RGBA", img.size, (10, 10, 10, 255)), None),
+    )
 
     messy = Image.new("RGB", (220, 220), (140, 110, 90))
     buf = io.BytesIO()

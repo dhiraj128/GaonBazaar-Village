@@ -570,15 +570,23 @@ def _render_cutout_bytes(
     tier1_format: str,
 ) -> Tuple[Optional[bytes], Optional[str], Optional[List[int]]]:
     alpha = cut_rgba.split()[-1]
-    bbox = alpha.point(lambda a: 255 if a > 20 else 0).getbbox()
+    bbox = alpha.point(lambda a: 255 if a > 40 else 0).getbbox()
     if not bbox:
         return None, None, None
     cropped = cut_rgba.crop(bbox)
+    cw, ch = cropped.size
+    if cw <= 0 or ch <= 0:
+        return None, None, None
     pad = max(0.05, min(0.18, float(padding_pct)))
     inner = max(64, int(round(size * (1.0 - 2.0 * pad))))
-    cropped.thumbnail((inner, inner), Image.Resampling.LANCZOS)
-    px = (size - cropped.width) // 2
-    py = (size - cropped.height) // 2
+    # Scale BOTH up and down proportionally so small cutouts (e.g. padded vendor photos)
+    # fill ~82% of the canvas with ~9% clean margin on all sides (never clipped).
+    scale = inner / float(max(cw, ch))
+    new_w = max(1, min(inner, int(round(cw * scale))))
+    new_h = max(1, min(inner, int(round(ch * scale))))
+    cropped = cropped.resize((new_w, new_h), Image.Resampling.LANCZOS)
+    px = (size - new_w) // 2
+    py = (size - new_h) // 2
     canvas = _add_subtle_contact_shadow(size, cropped, px, py) if add_shadow else Image.new("RGBA", (size, size), (0, 0, 0, 0))
     if not add_shadow:
         canvas.paste(cropped, (px, py), cropped)
@@ -992,7 +1000,13 @@ def process_product_cutout_rgba(
     cropped = cut.crop(bbox)
     pad = max(0.04, min(0.18, float(padding_pct)))
     inner = max(64, int(round(size * (1.0 - 2.0 * pad))))
-    cropped.thumbnail((inner, inner), Image.Resampling.LANCZOS)
+    cw, ch = cropped.size
+    if cw > 0 and ch > 0:
+        scale = inner / float(max(cw, ch))
+        cropped = cropped.resize(
+            (max(1, min(inner, int(round(cw * scale)))), max(1, min(inner, int(round(ch * scale))))),
+            Image.Resampling.LANCZOS,
+        )
     px = (size - cropped.width) // 2
     py = (size - cropped.height) // 2
 

@@ -668,7 +668,7 @@ async def create_order(
         if sel_var is not None and sel_var.get("stock_quantity") is not None:
             expected_variants_json = staged_variants_by_pid.get(prod.id, prod.variants_json)
             updated_variants = []
-            for v in opt["variants"]:
+            for v in _parse_json_list(expected_variants_json):
                 vc = dict(v)
                 if str(vc.get("id") or "").strip() == opt["variant_id"]:
                     rem = max(0, int(vc.get("stock_quantity") or 0) - itm.quantity)
@@ -692,8 +692,10 @@ async def create_order(
                     in_stock=any_v_in_stock,
                 )
             )
+            # Do NOT mutate tracked ORM prod.variants_json before final atomic write transaction;
+            # staged_variants_by_pid chains multi-line same-product variant updates safely without
+            # risking premature flush during the pre-write db.commit() before inline Razorpay HTTP.
             staged_variants_by_pid[prod.id] = next_variants_json
-            prod.variants_json = next_variants_json
             variant_stock_updates.append((stmt_stock, prod_label, itm.quantity))
         else:
             agg_qty = simple_qty_by_pid.get(prod.id, 0) + itm.quantity

@@ -40,7 +40,7 @@ async def test_cart_sync_removes_fake_distance_and_preserves_zero_km():
         assert nc_data["estimated_arrival_minutes"] is None
         assert nc_data["warning"] is not None
 
-        # Exact store coordinates -> genuine 0.0 km preserved and Tier 1 (₹15) fee applied
+        # Exact store coordinates -> genuine 0.0 km preserved and Tier 1 (0-500m, ₹5) fee applied
         same_coords = await client.post("/api/v1/cart/sync", json={
             "store_id": "str_01",
             "delivery_latitude": store["latitude"],
@@ -50,7 +50,7 @@ async def test_cart_sync_removes_fake_distance_and_preserves_zero_km():
         assert same_coords.status_code == 200
         sc_data = same_coords.json()
         assert sc_data["distance_km"] == 0.0
-        assert sc_data["delivery_fee"] == 15.0
+        assert sc_data["delivery_fee"] == 5.0
         assert sc_data["is_serviceable"] is True
         assert sc_data["distance_type"] == "approximate_straight_line"
         assert isinstance(sc_data["estimated_arrival_minutes"], int) and sc_data["estimated_arrival_minutes"] >= 10

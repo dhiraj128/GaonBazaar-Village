@@ -226,7 +226,7 @@ async def test_full_cross_platform_lifecycle():
         assert runner_fin_res.status_code == 200
         r_fin = runner_fin_res.json()
         assert r_fin["total_deliveries_count"] >= 1
-        assert r_fin["total_delivery_earnings"] >= 10.0  # Approved 5-tier matrix: Tier 1 (0-1km) runner payout is ₹10.0
+        assert r_fin["total_delivery_earnings"] >= 4.0  # Approved 6-tier matrix: 0-0.5km runner 80% share is ₹4.0 (of ₹5)
 
         # 9. Super Admin Overview
         admin_overview_res = await client.get("/api/v1/admin/overview", headers=adm_headers)

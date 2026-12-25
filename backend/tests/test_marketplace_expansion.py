@@ -306,8 +306,8 @@ async def test_admin_live_category_rule_and_fashion_variant_stock_lifecycle():
                 db_prod = (await db.execute(select(StoreProduct).where(StoreProduct.id == prod["id"]))).scalars().first()
                 assert db_prod.stock_quantity == 1
 
-            # 5. Complete payment signature & deliver order cleanly
-            rzp_oid = f"order_mkt_{order_id[:8]}"
+            # 5. Complete payment signature & deliver order cleanly (use inline razorpay_order_id created on POST /orders)
+            rzp_oid = order.get("razorpay_order_id") or f"order_mkt_{order_id[:8]}"
             rzp_pid = f"pay_mkt_{order_id[:8]}"
             sig = hmac.new(settings.RAZORPAY_KEY_SECRET.encode(), f"{rzp_oid}|{rzp_pid}".encode(), hashlib.sha256).hexdigest()
             assert (await client.post("/api/v1/payments/razorpay/verify", headers=c_headers, json={

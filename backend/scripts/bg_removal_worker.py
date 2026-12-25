@@ -39,12 +39,25 @@ if str(BACKEND_DIR) not in sys.path:
 from scripts.studio_image_utils import process_zero_chop_image  # noqa: E402
 
 
+def _normalize_supabase_origin(raw_url: str) -> str:
+    """Strips accidental quotes, whitespace, or trailing paths like /rest/v1 or /storage/v1."""
+    from urllib.parse import urlparse
+
+    cleaned = (raw_url or "").strip().strip('"').strip("'").rstrip("/")
+    if not cleaned:
+        return ""
+    parsed = urlparse(cleaned)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return cleaned
+
+
 def _upload_asset_to_supabase(img_bytes: bytes, object_path: str, content_type: str) -> Optional[str]:
     # Safety guarantee: never overwrite an `_orig.jpg` backup object.
     if object_path.endswith("_orig.jpg"):
         raise ValueError("Refusing to overwrite immutable _orig.jpg backup")
-    sb_url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
-    sb_key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+    sb_url = _normalize_supabase_origin(os.getenv("SUPABASE_URL") or "")
+    sb_key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "").strip().strip('"').strip("'")
     if not sb_url or not sb_key:
         return None
     upload_url = f"{sb_url}/storage/v1/object/product-images/{object_path}"
@@ -57,7 +70,8 @@ def _upload_asset_to_supabase(img_bytes: bytes, object_path: str, content_type: 
     resp = httpx.post(upload_url, content=img_bytes, headers=headers, timeout=25.0)
     if resp.status_code in (200, 201):
         return f"{sb_url}/storage/v1/object/public/product-images/{object_path}"
-    raise RuntimeError(f"Supabase upload failed: HTTP {resp.status_code}")
+    body_snippet = (resp.text or "").replace("\n", " ")[:240]
+    raise RuntimeError(f"Supabase upload failed: HTTP {resp.status_code} url={upload_url} body={body_snippet}")
 
 
 def _notify_backend_callback(callback_url: str, worker_secret: str, payload: Dict[str, Any]) -> None:

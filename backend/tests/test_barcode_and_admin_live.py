@@ -232,10 +232,11 @@ async def test_pending_catalog_queue_csv_import_vendor_privacy_and_admin_live_ov
         assert imp_j["updated"] == 1
         assert imp_j["skipped"] == 1
 
-        # Admin Overview & Settings return real DB counts & live 4-tier 80/20 delivery tiers
+        # Admin Overview & Settings return real DB counts & live 6-tier 80/20 delivery tiers (0-0.5km ₹5, 0.5-1km ₹10, ...)
         ov = (await client.get("/api/v1/admin/overview?scope=production", headers=adm_headers)).json()
         assert "pending_product_reviews" in ov and "pending_catalog_queue" in ov
         stgs = (await client.get("/api/v1/admin/settings", headers=adm_headers)).json()
-        assert len(stgs["delivery_tiers"]) == 4
-        assert stgs["delivery_tiers"][0]["runner_payout"] == 12.0
-        assert stgs["delivery_tiers"][0]["platform_share"] == 3.0
+        assert len(stgs["delivery_tiers"]) == 6
+        assert stgs["delivery_tiers"][0]["customer_fee"] == 5.0
+        assert stgs["delivery_tiers"][0]["runner_payout"] == 4.0
+        assert stgs["delivery_tiers"][0]["platform_share"] == 1.0
