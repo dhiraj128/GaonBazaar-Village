@@ -91,10 +91,10 @@ class _AboutGaonBazaarScreenState extends State<AboutGaonBazaarScreen> {
     {
       'titleEn': '5. Exactly how much are platform fee, delivery fee, and COD fee?',
       'bodyEn':
-          'We keep pricing completely open and predictable:\n• Item prices: Set by participating local stores (with transparent category rules).\n• Platform fee: Flat ₹5.00 per order.\n• Delivery fee (by distance): 0–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35.\n• Online payment handling: ₹0 (free).\n• Cash on Delivery (COD) handling: ₹10.00 only when you pick COD.\nThere are no hidden surge fees.',
+          'We keep pricing completely open and predictable:\n• Item prices: Set by participating local stores (with transparent category rules).\n• Platform fee: Flat ₹5 per order.\n• Standard delivery fee (by distance): 0–500 m: ₹5 | 500 m–1 km: ₹10 | 1–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35.\n• Grand Launch Offer (limited-time): Free delivery on 1st completed order of ₹99+ (within 3 km; cancelled/failed orders do not consume it), plus repeat orders of ₹199+ (within 2 km) and ₹299+ (2–3 km). Standard fees apply below these minimums or beyond 3 km. Apna GaonBazaar reserves the right to modify or end this offer at any time.\n• Online payment handling: ₹0 (free).\n• Cash on Delivery (COD) handling: ₹10.00 only when you pick COD.\nThere are no hidden surge fees.',
       'titleHi': '5. प्लेटफ़ॉर्म शुल्क, डिलीवरी शुल्क और COD शुल्क कितना लगता है?',
       'bodyHi':
-          'हमारा हर शुल्क बिल्कुल साफ़ और तय है:\n• सामान का दाम: पास की स्थानीय दुकान द्वारा तय।\n• प्लेटफ़ॉर्म शुल्क: हर ऑर्डर पर तय ₹5.00।\n• दूरी के हिसाब से डिलीवरी शुल्क: 0–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35।\n• ऑनलाइन पेमेंट चार्ज: ₹0 (बिल्कुल मुफ़्त)।\n• कैश ऑन डिलीवरी (COD) चार्ज: केवल COD चुनने पर ₹10.00।\nकोई छिपा हुआ सर्ज चार्ज नहीं है।',
+          'हमारा हर शुल्क बिल्कुल साफ़ और तय है:\n• सामान का दाम: पास की स्थानीय दुकान द्वारा तय।\n• प्लेटफ़ॉर्म शुल्क: हर ऑर्डर पर तय ₹5।\n• मानक दूरी आधारित डिलीवरी शुल्क: 0–500 मी: ₹5 | 500 मी–1 किमी: ₹10 | 1–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35।\n• ग्रैंड लॉन्च ऑफर (सीमित समय): 3 किमी के भीतर ₹99+ के पहले पूर्ण ऑर्डर पर मुफ़्त डिलीवरी (रद्द/असफल ऑर्डर इसे खर्च नहीं करते), तथा दोबारा ऑर्डर पर ₹199+ (2 किमी तक) और ₹299+ (2–3 किमी) पर मुफ़्त डिलीवरी। इनसे कम राशि या 3 किमी से बाहर मानक डिलीवरी शुल्क लागू होता है। अपना गाँवबाज़ार इस ऑफर को कभी भी बदलने या समाप्त करने का अधिकार रखता है।\n• ऑनलाइन पेमेंट चार्ज: ₹0 (बिल्कुल मुफ़्त)।\n• कैश ऑन डिलीवरी (COD) चार्ज: केवल COD चुनने पर ₹10.00।\nकोई छिपा हुआ सर्ज चार्ज नहीं है।',
     },
     {
       'titleEn': '6. Which payment methods can I use at checkout?',
@@ -538,13 +538,16 @@ class _AboutGaonBazaarScreenState extends State<AboutGaonBazaarScreen> {
                 ),
                 const SizedBox(height: 12),
                 _feeRow(isHi ? 'प्लेटफ़ॉर्म शुल्क (हर ऑर्डर पर तय)' : 'Platform Fee (fixed per order)', '₹5.00', isDark),
-                _feeRow(isHi ? 'दूरी 0–2 किमी डिलीवरी शुल्क' : 'Delivery Fee (0–2 km)', '₹15.00', isDark),
+                _feeRow(isHi ? 'दूरी 0–500 मी डिलीवरी शुल्क' : 'Delivery Fee (0–500 m)', '₹5.00', isDark),
+                _feeRow(isHi ? 'दूरी 500 मी–1 किमी डिलीवरी शुल्क' : 'Delivery Fee (500 m–1 km)', '₹10.00', isDark),
+                _feeRow(isHi ? 'दूरी 1–2 किमी डिलीवरी शुल्क' : 'Delivery Fee (1–2 km)', '₹15.00', isDark),
                 _feeRow(isHi ? 'दूरी 2–4 किमी डिलीवरी शुल्क' : 'Delivery Fee (2–4 km)', '₹20.00', isDark),
                 _feeRow(isHi ? 'दूरी 4–6 किमी डिलीवरी शुल्क' : 'Delivery Fee (4–6 km)', '₹25.00', isDark),
                 _feeRow(isHi ? 'दूरी 6–8 किमी डिलीवरी शुल्क' : 'Delivery Fee (6–8 km)', '₹35.00', isDark),
                 _feeRow(isHi ? 'ऑनलाइन भुगतान हैंडलिंग शुल्क' : 'Online Payment Handling Fee', isHi ? '₹0 (मुफ़्त)' : '₹0 (Free)', isDark),
                 _feeRow(isHi ? 'COD शुल्क (केवल कैश ऑन डिलीवरी पर)' : 'COD Handling Fee (only for COD)', '₹10.00', isDark),
                 _feeRow(isHi ? 'गाँव के दुकानदारों से कमीशन' : 'Commission on Village Shops', isHi ? '0%' : '0%', isDark),
+                _feeRow(isHi ? 'लॉन्च ऑफर (सीमित समय)' : 'Grand Launch Offer (Limited-Time)', isHi ? '1st ₹99+ • ₹199+ (2km) • ₹299+ (3km)' : '1st ₹99+ • ₹199+ (2 km) • ₹299+ (3 km)', isDark),
               ],
             ),
           ),

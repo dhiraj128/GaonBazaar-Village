@@ -266,23 +266,29 @@ export const CustomerAccountTab: React.FC<Props> = ({
     {
       q: isHi ? '2. प्लेटफ़ॉर्म शुल्क और डिलीवरी शुल्क कितना लगता है?' : '2. What are the platform fee and delivery charges?',
       a: isHi
-        ? 'हर ऑर्डर पर ₹5.00 निश्चित प्लेटफ़ॉर्म शुल्क है। डिलीवरी शुल्क दूरी के अनुसार: 0–500 मी ₹5 | 500 मी–1 किमी ₹10 | 1–2 किमी ₹15 | 2–4 किमी ₹20 | 4–6 किमी ₹25 | 6–8 किमी ₹35।'
-        : 'Fixed ₹5.00 platform fee per order. Distance-based delivery fee: 0–500 m: ₹5 | 500 m–1 km: ₹10 | 1–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35.',
+        ? 'हर ऑर्डर पर ₹5 निश्चित प्लेटफ़ॉर्म शुल्क है। मानक डिलीवरी शुल्क दूरी के अनुसार: 0–500 मी ₹5 | 500 मी–1 किमी ₹10 | 1–2 किमी ₹15 | 2–4 किमी ₹20 | 4–6 किमी ₹25 | 6–8 किमी ₹35 (लॉन्च ऑफर के योग्य ऑर्डर पर मुफ़्त डिलीवरी)।'
+        : 'Fixed ₹5 platform fee per order. Standard distance-based delivery fee: 0–500 m: ₹5 | 500 m–1 km: ₹10 | 1–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35. Eligible orders also qualify for free delivery under our Grand Launch Offer.',
     },
     {
-      q: isHi ? '3. कौन-कौन से भुगतान तरीके उपलब्ध हैं?' : '3. Which payment methods are accepted?',
+      q: isHi ? '3. मुफ़्त डिलीवरी का ग्रैंड लॉन्च ऑफर क्या है?' : '3. What is the Grand Launch Offer for free delivery?',
+      a: isHi
+        ? 'पहला ऑर्डर: 3 किमी के भीतर ₹99+ के पहले पूर्ण ऑर्डर पर मुफ़्त डिलीवरी (रद्द या असफल ऑर्डर इस ऑफर को खर्च नहीं करते)। दोबारा ऑर्डर (सीमित समय): 2 किमी के भीतर ₹199+ और 2–3 किमी के बीच ₹299+ पर मुफ़्त डिलीवरी। इनसे कम राशि या 3 किमी से बाहर मानक डिलीवरी शुल्क लागू होता है। यह सीमित समय का प्रचार ऑफर है और अपना गाँव बाज़ार इसे कभी भी बदलने या समाप्त करने का अधिकार रखता है।'
+        : '1st Order Free Delivery: Free delivery on your 1st completed order of ₹99+ within 3 km (cancelled or failed orders do not consume this offer). Repeat Orders (Limited-Time): Free delivery on ₹199+ (within 2 km) and ₹299+ (between 2 km and 3 km). Standard distance-based delivery fees apply below these minimums or beyond 3 km. This is a limited-time promotional offer and Apna GaonBazaar reserves the right to modify or end it at any time.',
+    },
+    {
+      q: isHi ? '4. कौन-कौन से भुगतान तरीके उपलब्ध हैं?' : '4. Which payment methods are accepted?',
       a: isHi
         ? 'चेकआउट पर UPI (GPay, PhonePe, Paytm, BHIM व Razorpay UPI), डेबिट/क्रेडिट कार्ड, नेट बैंकिंग, योग्य EMI विकल्प और कैश ऑन डिलीवरी (COD) समर्थित हैं। हम कभी आपका कार्ड नंबर या CVV सहेजते नहीं हैं।'
         : 'Checkout supports UPI (GPay, PhonePe, Paytm, BHIM, Razorpay UPI), Debit & Credit Cards, Net Banking, eligible EMI options, and Cash on Delivery (COD). Raw card numbers and CVVs are never stored.',
     },
     {
-      q: isHi ? '4. कैश ऑन डिलीवरी (COD) पर ₹10 हैंडलिंग चार्ज क्यों है?' : '4. Why is there a ₹10 handling fee on Cash on Delivery (COD)?',
+      q: isHi ? '5. कैश ऑन डिलीवरी (COD) पर ₹10 हैंडलिंग चार्ज क्यों है?' : '5. Why is there a ₹10 handling fee on Cash on Delivery (COD)?',
       a: isHi
         ? 'कैश लेने और संभालने के लिए सिर्फ COD ऑर्डर पर ₹10 हैंडलिंग चार्ज लगता है। ऑनलाइन पेमेंट (UPI, कार्ड, नेट बैंकिंग, EMI) पर हैंडलिंग चार्ज ₹0 रहता है।'
         : 'COD orders include a ₹10 cash handling fee. Paying online (UPI, Card, Net Banking, EMI) avoids this fee completely (₹0 handling charge).',
     },
     {
-      q: isHi ? '5. अलग-अलग सामान पर वापसी और बदलने के नियम कैसे काम करते हैं?' : '5. How do category return & exchange windows work?',
+      q: isHi ? '6. अलग-अलग सामान पर वापसी और बदलने के नियम कैसे काम करते हैं?' : '6. How do category return & exchange windows work?',
       a: isHi
         ? 'ऑर्डर देने के 2 मिनट (120 सेकंड) में ऑर्डर कैंसिल कर सकते हैं। डिलीवरी के बाद: ताज़ा खाना/सब्ज़ी/फल/डेयरी (2 घंटे), ब्यूटी (24 घंटे), कपड़े/जूते साइज बदलना व इलेक्ट्रॉनिक्स (48 घंटे) के लिए ऑर्डर डिटेल से अर्जी दे सकते हैं।'
         : 'Cancel within 120s (2 minutes) after placing an order. Post-delivery return/exchange windows: Food & perishables (2h), Beauty (24h), Fashion/Footwear size exchange & Electronics/Appliances (48h) directly from Order Details.',

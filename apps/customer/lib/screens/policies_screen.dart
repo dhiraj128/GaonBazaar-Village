@@ -8,7 +8,7 @@ import 'support_hub_screen.dart';
 /// Main FAQ & Terms screen accessed from Account -> FAQ & Terms.
 /// Houses:
 ///   1. Browse Help (live keyword filter + category pills + clean link to Help & Support)
-///   2. Expandable FAQs across all 15 genuine customer & platform topics
+///   2. Expandable FAQs across all 16 genuine customer & platform topics
 ///   3. Terms, Policies & Licenses (Terms of Use, Privacy Policy, Applicable Marketplace Policies, Third-Party Licenses)
 class PoliciesScreen extends StatefulWidget {
   const PoliciesScreen({super.key});
@@ -62,14 +62,23 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
             ? '4. प्लेटफ़ॉर्म चार्ज और दूरी के हिसाब से डिलीवरी चार्ज कितना लगता है?'
             : '4. What are the platform fee and delivery charges?',
         'a': isHi
-            ? 'हर ऑर्डर पर ₹5.00 का तय प्लेटफ़ॉर्म चार्ज लगता है। डिलीवरी चार्ज दुकान से दूरी पर तय है: 0–500 मी: ₹5 | 500 मी–1 किमी: ₹10 | 1–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35।'
-            : 'A fixed ₹5.00 platform fee applies per order. Distance-based delivery fees are: 0–500 m: ₹5 | 500 m–1 km: ₹10 | 1–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35, with zero surge pricing.',
+            ? 'हर ऑर्डर पर ₹5 का तय प्लेटफ़ॉर्म चार्ज लगता है। मानक डिलीवरी चार्ज दुकान से दूरी पर तय है: 0–500 मी: ₹5 | 500 मी–1 किमी: ₹10 | 1–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35 (ग्रैंड लॉन्च ऑफर के योग्य ऑर्डर पर मुफ़्त डिलीवरी)।'
+            : 'A fixed ₹5 platform fee applies per order. Standard distance-based delivery fees are: 0–500 m: ₹5 | 500 m–1 km: ₹10 | 1–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35, with zero surge pricing. Eligible orders also qualify for free delivery under our Grand Launch Offer.',
       },
       {
         'category': 'Payments',
         'q': isHi
-            ? '5. क्या UPI, डेबिट/क्रेडिट कार्ड, नेट बैंकिंग और EMI से पेमेंट चलता है?'
-            : '5. Which payment methods are accepted (UPI, Cards, Net Banking, EMI, COD)?',
+            ? '5. मुफ़्त डिलीवरी का ग्रैंड लॉन्च ऑफर क्या है?'
+            : '5. What is the Grand Launch Offer for free delivery?',
+        'a': isHi
+            ? '• पहला ऑर्डर मुफ़्त डिलीवरी: 3 किमी के भीतर ₹99+ के पहले पूर्ण ऑर्डर पर मुफ़्त डिलीवरी। रद्द या असफल ऑर्डर इस ऑफर को खर्च नहीं करते।\n• दोबारा ऑर्डर (सीमित समय): 2 किमी के भीतर ₹199+ और 2 किमी से 3 किमी के बीच ₹299+ के ऑर्डर पर मुफ़्त डिलीवरी।\n• मानक डिलीवरी शुल्क: इन न्यूनतम राशियों से कम या 3 किमी से बाहर मानक दूरी आधारित डिलीवरी शुल्क लागू होता है।\n• ऑफर शर्तें: यह एक सीमित समय का प्रचार ऑफर है और अपना गाँव बाज़ार इसे कभी भी बदलने या समाप्त करने का अधिकार रखता है।'
+            : '• 1st Order Free Delivery: Free delivery on your 1st completed order of ₹99+ (within 3 km). Cancelled or failed orders do not consume the 1st-order offer.\n• Repeat Orders (Limited-Time Launch Offer): Free delivery on orders of ₹199+ (within 2 km) and ₹299+ (between 2 km and 3 km).\n• Standard Delivery Fees: Standard distance-based delivery fees apply below these minimums or beyond 3 km.\n• Offer Terms: The Launch Offer is a limited-time promotional offer and Apna GaonBazaar reserves the right to modify or end it at any time.',
+      },
+      {
+        'category': 'Payments',
+        'q': isHi
+            ? '6. क्या UPI, डेबिट/क्रेडिट कार्ड, नेट बैंकिंग और EMI से पेमेंट चलता है?'
+            : '6. Which payment methods are accepted (UPI, Cards, Net Banking, EMI, COD)?',
         'a': isHi
             ? 'चेकआउट पर UPI (GPay, PhonePe, Paytm, BHIM या UPI ID), डेबिट व क्रेडिट कार्ड, नेट बैंकिंग, योग्य ऑर्डर पर EMI (Razorpay क्षमता के हिसाब से) और कैश ऑन डिलीवरी (COD) चलते हैं। हम कभी आपका पूरा कार्ड नंबर या CVV सेव नहीं करते।'
             : 'Checkout supports UPI (Direct UPI app intent, PhonePe, GPay, Paytm, BHIM, or UPI IDs), Debit & Credit Cards, Net Banking, eligible EMI (as active in Razorpay capabilities), and Cash on Delivery (COD). Raw card numbers and CVVs are never stored.',
@@ -77,8 +86,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
       {
         'category': 'Payments',
         'q': isHi
-            ? '6. कैश ऑन डिलीवरी (COD) पर ₹10 अलग चार्ज क्यों लगता है?'
-            : '6. Why is there a ₹10 handling fee on Cash on Delivery (COD)?',
+            ? '7. कैश ऑन डिलीवरी (COD) पर ₹10 अलग चार्ज क्यों लगता है?'
+            : '7. Why is there a ₹10 handling fee on Cash on Delivery (COD)?',
         'a': isHi
             ? 'घर पर कैश लेने और हिसाब संभालने के लिए सिर्फ COD ऑर्डर पर ₹10.00 चार्ज लगता है। UPI, कार्ड, नेट बैंकिंग या EMI से ऑनलाइन पेमेंट करने पर यह चार्ज ₹0 रहता है।'
             : 'Cash on Delivery orders include a ₹10.00 cash-handling fee. Choosing online payment (UPI, Card, Net Banking, or EMI) avoids this fee completely (₹0 handling charge).',
@@ -86,8 +95,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
       {
         'category': 'Payments',
         'q': isHi
-            ? '7. सेव किए गए बैंक खाते और UPI ID कैसे काम करते हैं?'
-            : '7. How do Saved Bank Accounts and Saved UPI IDs work?',
+            ? '8. सेव किए गए बैंक खाते और UPI ID कैसे काम करते हैं?'
+            : '8. How do Saved Bank Accounts and Saved UPI IDs work?',
         'a': isHi
             ? 'खाता → पेमेंट सेटिंग्स के अंदर दो हिस्से हैं: बैंक खाते (सिर्फ रिफंड के पैसे पाने के लिए IFSC जाँच और मास्किंग के साथ) और UPI IDs (आसान UPI चेकआउट के लिए)।'
             : 'Under Account -> Saved Payment Methods, Bank Accounts store your masked IFSC-verified account strictly for refunds, while UPI IDs store and optionally verify your VPA for quicker UPI checkout.',
@@ -95,8 +104,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
       {
         'category': 'Payments',
         'q': isHi
-            ? '8. अगर मेरा UPI या ऑनलाइन पेमेंट अटक जाए या फेल हो जाए तो क्या होगा?'
-            : '8. What happens if my online payment fails or stays pending?',
+            ? '9. अगर मेरा UPI या ऑनलाइन पेमेंट अटक जाए या फेल हो जाए तो क्या होगा?'
+            : '9. What happens if my online payment fails or stays pending?',
         'a': isHi
             ? 'सफल Razorpay जाँच के बिना कोई ऑनलाइन ऑर्डर पक्का नहीं होता। अगर पेमेंट बाकी या फेल दिखे, तो आप तुरंत फिर से कोशिश कर सकते हैं या उसी ऑर्डर को कैश ऑन डिलीवरी (COD) में बदल सकते हैं।'
             : 'Orders never confirm prematurely on an incomplete payment attempt. If payment fails or remains pending, you can retry immediately or switch the pending order to Cash on Delivery (COD).',
@@ -104,8 +113,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
       {
         'category': 'Refunds',
         'q': isHi
-            ? '9. मैं अपना ऑर्डर कितने समय में और कैसे कैंसिल कर सकता हूँ?'
-            : '9. How do I cancel an order, and what is the cancellation window?',
+            ? '10. मैं अपना ऑर्डर कितने समय में और कैसे कैंसिल कर सकता हूँ?'
+            : '10. How do I cancel an order, and what is the cancellation window?',
         'a': isHi
             ? 'आप ऑर्डर देने के बाद 2 मिनट (120 सेकंड) के अंदर बिना किसी चार्ज के ऑर्डर ट्रैकिंग स्क्रीन से ऑर्डर कैंसिल कर सकते हैं, बशर्ते दुकानदार ने पैकिंग शुरू न की हो।'
             : 'You can cancel penalty-free directly from Order Tracking within 120 seconds (2 minutes) of placement, provided the store has not already started packing your items.',
@@ -113,8 +122,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
       {
         'category': 'Orders',
         'q': isHi
-            ? '10. 4 अंकों का डिलीवरी पिन क्या है?'
-            : '10. What is the 4-digit delivery verification PIN?',
+            ? '11. 4 अंकों का डिलीवरी पिन क्या है?'
+            : '11. What is the 4-digit delivery verification PIN?',
         'a': isHi
             ? 'हर ऑर्डर पर एक सुरक्षित 4 अंकों का पिन बनता है। कृपया दरवाज़े पर अपना पूरा सामान जाँचने के बाद ही डिलीवरी साथी को यह पिन बताएं ताकि डिलीवरी सुरक्षित रूप से पूरी हो।'
             : 'Every order shows a unique 4-digit delivery PIN on Order Tracking. Verify your physical items at the doorstep first, then share the PIN with your delivery partner to complete handover.',
@@ -122,8 +131,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
       {
         'category': 'Refunds',
         'q': isHi
-            ? '11. अलग-अलग श्रेणियों में सामान लौटाना, बदलना और रिफंड कैसे काम करते हैं?'
-            : '11. How do category return/exchange windows and refunds work?',
+            ? '12. अलग-अलग श्रेणियों में सामान लौटाना, बदलना और रिफंड कैसे काम करते हैं?'
+            : '12. How do category return/exchange windows and refunds work?',
         'a': isHi
             ? 'ताज़ा खाना/सब्ज़ी/फल/डेयरी के लिए डिलीवरी के 2 घंटे, ब्यूटी सामान के लिए 24 घंटे, तथा कपड़े, जूते-चप्पल, मोबाइल, लैपटॉप, इलेक्ट्रॉनिक्स व घर के बड़े सामान के लिए 48 घंटे के अंदर ऑर्डर स्क्रीन या मदद केंद्र से अर्जी दे सकते हैं। मंज़ूर रिफंड मूल पेमेंट माध्यम या आपके सेव किए बैंक खाते में आते हैं।'
             : 'Request returns or exchanges directly from Order Tracking or Help & Support: within 2 hours for Prepared Food & perishables, 24 hours for Beauty & Personal Care, and 48 hours for Fashion, Footwear, Mobiles, Laptops, Electronics & Appliances (with brand warranty and statutory rights preserved).',
@@ -131,8 +140,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
       {
         'category': 'Orders',
         'q': isHi
-            ? '12. बोलकर खरीदारी और मासिक राशन लिस्ट कैसे इस्तेमाल करें?'
-            : '12. How do Voice Shopping Assistant and Monthly Ration Lists work?',
+            ? '13. बोलकर खरीदारी और मासिक राशन लिस्ट कैसे इस्तेमाल करें?'
+            : '13. How do Voice Shopping Assistant and Monthly Ration Lists work?',
         'a': isHi
             ? 'होम स्क्रीन के सर्च बार या बोलकर मदद बटन से आप हिंदी या अंग्रेजी में बोलकर कई सामान एक साथ कार्ट में जोड़ सकते हैं। आप रोज़ाना राशन लिस्ट को सेव करके एक टैप में दोबारा ऑर्डर भी कर सकते हैं।'
             : 'Use the microphone assistant in Hindi or English to dictate multiple groceries at once and match available nearby items, or save your recurring Monthly Ration list for one-tap reordering.',
@@ -140,8 +149,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
       {
         'category': 'Location',
         'q': isHi
-            ? '13. भाषा बदलने (हिंदी / अंग्रेजी) पर क्या मेरा पता या कार्ट हट जाएगा?'
-            : '13. Does switching between English and Hindi erase my saved location or cart?',
+            ? '14. भाषा बदलने (हिंदी / अंग्रेजी) पर क्या मेरा पता या कार्ट हट जाएगा?'
+            : '14. Does switching between English and Hindi erase my saved location or cart?',
         'a': isHi
             ? 'नहीं। आप ऊपर दाईं ओर भाषा बटन या ऐप सेटिंग्स से जब चाहें हिंदी और अंग्रेजी बदल सकते हैं; आपका सेव पता, चुनी हुई लोकेशन, पेमेंट सेटिंग्स और कार्ट सुरक्षित रहते हैं।'
             : 'No. Switching between English and Hindi updates all screens immediately while keeping your confirmed delivery location, saved addresses, cart items, and account details intact.',
@@ -149,8 +158,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
       {
         'category': 'Location',
         'q': isHi
-            ? '14. कुछ समय के लिए खाता बंद करने और अकाउंट डिलीट करने में क्या फर्क है?'
-            : '14. What is the difference between Deactivate My Account and Delete My Account?',
+            ? '15. कुछ समय के लिए खाता बंद करने और अकाउंट डिलीट करने में क्या फर्क है?'
+            : '15. What is the difference between Deactivate My Account and Delete My Account?',
         'a': isHi
             ? 'खाता कुछ समय के लिए बंद करने पर आपकी प्रोफाइल व सेव पते सुरक्षित रहते हैं और अगली बार OTP लॉगिन करने पर फिर चालू हो जाते हैं। अकाउंट डिलीट करने पर आपकी निजी जानकारी हमेशा के लिए मिटा दी जाती है।'
             : 'Temporary deactivation pauses your account while preserving your profile and addresses until you sign back in via OTP. Permanent deletion irreversibly erases personal details.',
@@ -158,8 +167,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
       {
         'category': 'Location',
         'q': isHi
-            ? '15. अपना डेटा डाउनलोड करने, इजाज़त बदलने या प्राइवेसी शिकायत करने कहाँ जाएं?'
-            : '15. Where can I request my data, manage consents, or file a grievance?',
+            ? '16. अपना डेटा डाउनलोड करने, इजाज़त बदलने या प्राइवेसी शिकायत करने कहाँ जाएं?'
+            : '16. Where can I request my data, manage consents, or file a grievance?',
         'a': isHi
             ? 'खाता → प्राइवेसी और सिक्योरिटी में जाकर प्राइवेसी केंद्र खोलें। वहाँ से आप अपना डेटा डाउनलोड कर सकते हैं, इजाज़त सेटिंग्स बदल सकते हैं, और ट्रैकिंग नंबर (GRV) के साथ शिकायत दर्ज कर सकते हैं।'
             : 'Open Account -> Privacy & Security to access Privacy Center, where you can download a copy of your account data, adjust optional consents, and file tracked grievances (GRV reference ID).',
@@ -237,8 +246,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
                       hintText: isHi
-                          ? 'सवाल खोजें (जैसे 8 किमी, ₹5, UPI, रिफ़ंड, पिन)'
-                          : 'Search FAQs & help topics (e.g. UPI, 8 km, ₹5, refund)',
+                          ? 'सवाल खोजें (जैसे 8 किमी, ₹5, लॉन्च ऑफर, UPI, रिफ़ंड)'
+                          : 'Search FAQs (e.g. Launch Offer, UPI, 8 km, ₹5, refund)',
                       prefixIcon: const Icon(Icons.search, size: 20),
                       suffixIcon: _searchCtrl.text.isNotEmpty
                           ? IconButton(
