@@ -78,6 +78,49 @@ class CustomerAppState extends ChangeNotifier {
   String? _resolvingStoreId;
   double platformDeliveryRadiusKm = 8.0;
 
+  // Dynamic Launch Offer & App Config (controlled via Supabase app_config table)
+  static const String _kAppConfigCacheKey = 'gb_cached_app_config_v1';
+  bool launchOfferActive = false;
+  String? launchOfferEndDate;
+  double appPlatformFee = 5.0;
+  double maxFreeDeliveryKm = 3.0;
+  double firstOrderFreeMin = 99.0;
+  double freeDelivery2kmMin = 199.0;
+  double freeDelivery3kmMin = 299.0;
+  String bannerBadge = '';
+  String bannerHeadline = '';
+  String bannerSubtext = '';
+  final Map<String, Map<String, dynamic>> _cartSyncQuotesByStore = {};
+  final Map<String, String> _cartSyncQuoteKeys = {};
+  final Set<String> _cartSyncInFlight = {};
+  bool? _serverIsFirstOrder;
+
+  bool get isLaunchOfferActiveNow {
+    if (!launchOfferActive) return false;
+    final raw = launchOfferEndDate?.trim();
+    if (raw == null || raw.isEmpty) return true;
+    try {
+      final nowUtc = DateTime.now().toUtc();
+      if (raw.contains('T') || raw.length > 10) {
+        final endDt = DateTime.parse(raw).toUtc();
+        return !nowUtc.isAfter(endDt);
+      }
+      final parts = raw.split('-');
+      if (parts.length == 3) {
+        final endDate = DateTime.utc(
+          int.parse(parts[0]),
+          int.parse(parts[1]),
+          int.parse(parts[2]),
+          23,
+          59,
+          59,
+        );
+        return !nowUtc.isAfter(endDate);
+      }
+    } catch (_) {}
+    return true;
+  }
+
   // Categories & cached browse catalog (shared across HomeTab & CategoriesTab)
   List<GBCategory> categories = [];
   List<GBStore> browseStores = [];
@@ -222,15 +265,138 @@ class CustomerAppState extends ChangeNotifier {
   int? estimatedDeliveryMinutesForStore(String storeId) =>
       estimateDeliveryMinutes(distanceKmForStore(storeId), includePrepBuffer: true);
 
-  double deliveryFeeForStore(String storeId) {
+  double baseDeliveryFeeForStore(String storeId) {
     if (itemsForStore(storeId).isEmpty) return 0.0;
     final dist = distanceKmForStore(storeId);
     if (dist == null) return 0.0;
+    if (dist <= 0.5) return 5.0;
+    if (dist <= 1.0) return 10.0;
     if (dist <= 2.0) return 15.0;
     if (dist <= 4.0) return 20.0;
     if (dist <= 6.0) return 25.0;
     return 35.0;
   }
+
+  String _quoteSignatureForStore(String storeId) {
+    final items = itemsForStore(storeId);
+    final subtotal = subtotalForStore(storeId).toStringAsFixed(2);
+    final lat = hasConfirmedAddress ? selectedAddress.latitude.toStringAsFixed(4) : 'none';
+    final lng = hasConfirmedAddress ? selectedAddress.longitude.toStringAsFixed(4) : 'none';
+    final itemSig = items.map((i) => '${i.product.id}:${i.quantity}').join(',');
+    return '$storeId|$subtotal|$lat,$lng|$itemSig|${isLaunchOfferActiveNow ? 1 : 0}|$appPlatformFee';
+  }
+
+  bool isFirstOrderForStore(String storeId) {
+    final quote = _cartSyncQuotesByStore[storeId];
+    if (quote != null && _cartSyncQuoteKeys[storeId] == _quoteSignatureForStore(storeId)) {
+      final serverFirst = quote['is_first_order'];
+      if (serverFirst is bool) return serverFirst;
+    }
+    if (_serverIsFirstOrder != null) return _serverIsFirstOrder!;
+    return !myOrders.any(isOrderConfirmedForDisplay);
+  }
+
+  ({
+    double deliveryFee,
+    double originalDeliveryFee,
+    String? offerTag,
+    double? freeDeliveryThreshold,
+    bool isFirstOrder,
+  }) evaluateDeliveryOfferForStore(String storeId) {
+    final items = itemsForStore(storeId);
+    if (items.isEmpty) {
+      return (
+        deliveryFee: 0.0,
+        originalDeliveryFee: 0.0,
+        offerTag: null,
+        freeDeliveryThreshold: null,
+        isFirstOrder: false,
+      );
+    }
+    final dist = distanceKmForStore(storeId);
+    final baseFee = baseDeliveryFeeForStore(storeId);
+    if (dist == null) {
+      return (
+        deliveryFee: 0.0,
+        originalDeliveryFee: 0.0,
+        offerTag: null,
+        freeDeliveryThreshold: null,
+        isFirstOrder: isFirstOrderForStore(storeId),
+      );
+    }
+    final quote = _cartSyncQuotesByStore[storeId];
+    if (quote != null &&
+        _cartSyncQuoteKeys[storeId] == _quoteSignatureForStore(storeId) &&
+        quote['delivery_fee'] != null) {
+      return (
+        deliveryFee: (quote['delivery_fee'] as num).toDouble(),
+        originalDeliveryFee: ((quote['original_delivery_fee'] ?? baseFee) as num).toDouble(),
+        offerTag: quote['offer_tag']?.toString(),
+        freeDeliveryThreshold: (quote['free_delivery_threshold'] as num?)?.toDouble(),
+        isFirstOrder: quote['is_first_order'] is bool ? quote['is_first_order'] as bool : isFirstOrderForStore(storeId),
+      );
+    }
+    final subtotal = subtotalForStore(storeId);
+    final isFirst = isFirstOrderForStore(storeId);
+    if (!isLaunchOfferActiveNow || dist > maxFreeDeliveryKm) {
+      return (
+        deliveryFee: baseFee,
+        originalDeliveryFee: baseFee,
+        offerTag: null,
+        freeDeliveryThreshold: null,
+        isFirstOrder: isFirst,
+      );
+    }
+    final double threshold = isFirst
+        ? firstOrderFreeMin
+        : (dist <= 2.0 ? freeDelivery2kmMin : freeDelivery3kmMin);
+    if (isFirst && subtotal >= firstOrderFreeMin) {
+      return (
+        deliveryFee: 0.0,
+        originalDeliveryFee: baseFee,
+        offerTag: 'FIRST_ORDER_FREE',
+        freeDeliveryThreshold: threshold,
+        isFirstOrder: true,
+      );
+    }
+    if (!isFirst && dist <= 2.0 && subtotal >= freeDelivery2kmMin) {
+      return (
+        deliveryFee: 0.0,
+        originalDeliveryFee: baseFee,
+        offerTag: 'LAUNCH_FREE_2KM',
+        freeDeliveryThreshold: threshold,
+        isFirstOrder: false,
+      );
+    }
+    if (!isFirst && dist > 2.0 && dist <= maxFreeDeliveryKm && subtotal >= freeDelivery3kmMin) {
+      return (
+        deliveryFee: 0.0,
+        originalDeliveryFee: baseFee,
+        offerTag: 'LAUNCH_FREE_3KM',
+        freeDeliveryThreshold: threshold,
+        isFirstOrder: false,
+      );
+    }
+    return (
+      deliveryFee: baseFee,
+      originalDeliveryFee: baseFee,
+      offerTag: null,
+      freeDeliveryThreshold: threshold,
+      isFirstOrder: isFirst,
+    );
+  }
+
+  double deliveryFeeForStore(String storeId) =>
+      evaluateDeliveryOfferForStore(storeId).deliveryFee;
+
+  double originalDeliveryFeeForStore(String storeId) =>
+      evaluateDeliveryOfferForStore(storeId).originalDeliveryFee;
+
+  String? offerTagForStore(String storeId) =>
+      evaluateDeliveryOfferForStore(storeId).offerTag;
+
+  double? freeDeliveryThresholdForStore(String storeId) =>
+      evaluateDeliveryOfferForStore(storeId).freeDeliveryThreshold;
 
   double deliveryRadiusKmForStore(String storeId) {
     final cached = _knownStoresById[storeId];
@@ -250,7 +416,7 @@ class CustomerAppState extends ChangeNotifier {
 
   double totalForStore(String storeId) {
     if (itemsForStore(storeId).isEmpty) return 0.0;
-    return subtotalForStore(storeId) + deliveryFeeForStore(storeId) + 3.0;
+    return subtotalForStore(storeId) + deliveryFeeForStore(storeId) + appPlatformFee;
   }
 
   double get combinedCartSubtotal =>
@@ -288,11 +454,19 @@ class CustomerAppState extends ChangeNotifier {
       ? deliveryFeeForStore(activeCheckoutStoreId!)
       : 0.0;
 
+  double get cartOriginalDeliveryFee => activeCheckoutStoreId != null
+      ? originalDeliveryFeeForStore(activeCheckoutStoreId!)
+      : 0.0;
+
+  String? get cartOfferTag => activeCheckoutStoreId != null
+      ? offerTagForStore(activeCheckoutStoreId!)
+      : null;
+
   double? get cartDeliveryFeeOrNull {
     if (activeCheckoutItems.isEmpty || !hasValidCartDistance) return null;
     return cartDeliveryFee;
   }
-  double get cartPlatformFee => activeCheckoutItems.isEmpty ? 0.0 : 3.0; // Strict ₹3 fee
+  double get cartPlatformFee => activeCheckoutItems.isEmpty ? 0.0 : appPlatformFee;
   double cartCodFee({required bool isCod}) =>
       (activeCheckoutItems.isEmpty || !isCod) ? 0.0 : 10.0; // Strict ₹10 COD handling fee
   double get cartTotal =>
@@ -414,6 +588,7 @@ class CustomerAppState extends ChangeNotifier {
             .toList();
       }
       _restoreCartFromPrefs(prefs);
+      _restoreAppConfigFromPrefs(prefs);
 
       // 5. Within Splash window, recover expired access token or verify session if possible
       //    without ever blocking past 2.4s or deleting offline sessions.
@@ -446,6 +621,7 @@ class CustomerAppState extends ChangeNotifier {
       GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
       fetchCategories();
       fetchDeliveryConfig();
+      fetchAppConfig();
       fetchPaymentCapabilities();
       if (_cartItems.isNotEmpty && !hasValidCoordinates(_cartStoreLat, _cartStoreLng)) {
         resolveCartStoreCoordinates();
@@ -1587,6 +1763,88 @@ class CustomerAppState extends ChangeNotifier {
       };
       await prefs.setString('gb_cart_v1', jsonEncode(payload));
     } catch (_) {}
+  }
+
+  void _applyAppConfigMap(Map<String, dynamic> data) {
+    launchOfferActive = data['launch_offer_active'] == true;
+    final rawEnd = data['launch_offer_end_date'];
+    launchOfferEndDate = (rawEnd != null && rawEnd.toString().trim().isNotEmpty)
+        ? rawEnd.toString().trim()
+        : null;
+    final pf = (data['platform_fee'] as num?)?.toDouble();
+    if (pf != null && pf >= 0) appPlatformFee = pf;
+    final maxKm = (data['max_free_delivery_km'] as num?)?.toDouble();
+    if (maxKm != null && maxKm >= 0) maxFreeDeliveryKm = maxKm;
+    final f1 = (data['first_order_free_min'] as num?)?.toDouble();
+    if (f1 != null && f1 >= 0) firstOrderFreeMin = f1;
+    final f2 = (data['free_delivery_2km_min'] as num?)?.toDouble();
+    if (f2 != null && f2 >= 0) freeDelivery2kmMin = f2;
+    final f3 = (data['free_delivery_3km_min'] as num?)?.toDouble();
+    if (f3 != null && f3 >= 0) freeDelivery3kmMin = f3;
+    bannerBadge = (data['banner_badge'] ?? '').toString();
+    bannerHeadline = (data['banner_headline'] ?? '').toString();
+    bannerSubtext = (data['banner_subtext'] ?? '').toString();
+  }
+
+  void _restoreAppConfigFromPrefs(SharedPreferences prefs) {
+    try {
+      final raw = prefs.getString(_kAppConfigCacheKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          _applyAppConfigMap(Map<String, dynamic>.from(decoded));
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> fetchAppConfig() async {
+    try {
+      final res = await apiClient.getAppConfig();
+      if (res.isSuccess && res.data != null) {
+        _applyAppConfigMap(res.data!);
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_kAppConfigCacheKey, jsonEncode(res.data!));
+        } catch (_) {}
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> syncCartQuoteForStore(String storeId, {String paymentMethod = 'ONLINE'}) async {
+    if (storeId.trim().isEmpty || !hasConfirmedAddress) return;
+    final items = itemsForStore(storeId);
+    if (items.isEmpty) return;
+    final sig = _quoteSignatureForStore(storeId);
+    if (_cartSyncQuoteKeys[storeId] == sig || _cartSyncInFlight.contains(sig)) return;
+    _cartSyncInFlight.add(sig);
+    try {
+      final res = await apiClient.syncCart(
+        storeId: storeId,
+        deliveryLatitude: selectedAddress.latitude,
+        deliveryLongitude: selectedAddress.longitude,
+        items: items.map((i) => i.toJson()).toList(),
+        paymentMethod: paymentMethod,
+      );
+      if (res.isSuccess && res.data != null) {
+        _cartSyncQuotesByStore[storeId] = res.data!;
+        _cartSyncQuoteKeys[storeId] = sig;
+        if (res.data!['is_first_order'] is bool) {
+          _serverIsFirstOrder = res.data!['is_first_order'] as bool;
+        }
+        if (res.data!['platform_fee'] is num) {
+          appPlatformFee = (res.data!['platform_fee'] as num).toDouble();
+        }
+        if (res.data!['launch_offer_active'] is bool) {
+          launchOfferActive = res.data!['launch_offer_active'] as bool;
+        }
+        notifyListeners();
+      }
+    } catch (_) {
+    } finally {
+      _cartSyncInFlight.remove(sig);
+    }
   }
 
   Future<void> fetchDeliveryConfig() async {

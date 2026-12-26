@@ -1056,6 +1056,21 @@ class GBApiClient {
     }
   }
 
+  Future<ApiResponse<Map<String, dynamic>>> getAppConfig() async {
+    try {
+      final response = await _authedHttp
+          .get(Uri.parse('$baseUrl${Endpoints.appConfig}'), headers: _headers())
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return ApiResponse(isSuccess: true, data: data, statusCode: response.statusCode);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
   Future<ApiResponse<List<Map<String, dynamic>>>> getPilotLocalities() async {
     try {
       final response = await _authedHttp

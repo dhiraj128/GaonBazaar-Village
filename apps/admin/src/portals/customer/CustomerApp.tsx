@@ -78,6 +78,7 @@ import {
   type AiMatchedProduct,
   type AiQueryResponse,
   type CategoryItem,
+  type AppConfig,
   type DeliveryConfigInfo,
   type OrderRecord,
   type PaymentGatewayStatus,
@@ -342,6 +343,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   const [pendingVerifications, setPendingVerifications] = useState<PendingVerificationOrder[]>([]);
   const [gatewayStatus, setGatewayStatus] = useState<PaymentGatewayStatus | null>(null);
   const [deliveryConfig, setDeliveryConfig] = useState<DeliveryConfigInfo | null>(null);
+  const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const [notifications, setNotifications] = useState<NotificationItemData[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
 
@@ -562,27 +564,31 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     try {
       const catsPromise = apiFetch<CategoryItem[]>('customer', '/categories').catch(() => []);
       const gwPromise = apiFetch<PaymentGatewayStatus>('customer', '/payments/status').catch(() => null);
+      const appCfgPromise = apiFetch<AppConfig>('customer', '/app-config').catch(() => null);
       const cfg = await fetchDeliveryConfig('customer').catch(() => null);
       if (cfg) setDeliveryConfig(cfg);
       const queryRadiusKm = cfg?.max_delivery_radius_km || MAX_DELIVERY_RADIUS_KM;
 
       if (!hasConfirmedLocation) {
-        const [cats, gw] = await Promise.all([catsPromise, gwPromise]);
+        const [cats, gw, ac] = await Promise.all([catsPromise, gwPromise, appCfgPromise]);
         setCategories(Array.isArray(cats) ? cats : []);
         if (gw) setGatewayStatus(gw);
+        if (ac) setAppConfig(ac);
         setStores([]);
         setProductsByStore({});
         return;
       }
 
-      const [cats, nearbyStores, gw] = await Promise.all([
+      const [cats, nearbyStores, gw, ac] = await Promise.all([
         catsPromise,
         apiFetch<StoreItem[]>(
           'customer',
           `/stores/nearby?latitude=${activeLoc.lat}&longitude=${activeLoc.lng}&radius_km=${queryRadiusKm}`
         ),
         gwPromise,
+        appCfgPromise,
       ]);
+      if (ac) setAppConfig(ac);
 
       const catList = Array.isArray(cats) ? cats : [];
       setCategories(catList);
@@ -808,7 +814,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   }, []);
 
   const totalCartItems = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
-  const activePlatformFee = deliveryConfig?.platform_fee ?? PLATFORM_FEE_INR;
+  const activePlatformFee = appConfig?.platform_fee ?? deliveryConfig?.platform_fee ?? PLATFORM_FEE_INR;
 
   const cartStoreGroups = useMemo(() => {
     const orderIds: string[] = [];
@@ -2529,6 +2535,29 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
               {/* Right Main Catalog Feed */}
               <div className="lg:col-span-9 xl:col-span-10 space-y-5">
 
+            {appConfig?.launch_offer_active && appConfig.banner_headline && (
+              <div
+                data-testid="launch-offer-banner"
+                className="mx-4 md:mx-0 rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#0D5C36] to-[#17804C] border border-[#F6C453]/60 shadow-sm flex items-center justify-between gap-4"
+              >
+                <div className="min-w-0 space-y-1.5">
+                  {appConfig.banner_badge && (
+                    <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#F6C453] text-[#112A1D] text-[10px] font-extrabold tracking-wide">
+                      {appConfig.banner_badge}
+                    </span>
+                  )}
+                  <h2 className="text-base sm:text-lg font-black text-white leading-snug">
+                    {appConfig.banner_headline}
+                  </h2>
+                  {appConfig.banner_subtext && (
+                    <p className="text-xs text-white/90 leading-relaxed max-w-2xl">
+                      {appConfig.banner_subtext}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
             {catalogError && (
               <div className="mx-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-[#DC2626] flex items-center justify-between gap-2">
                 <span className="flex items-center gap-2">
@@ -3425,7 +3454,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                                 </span>
                               </div>
                               <div className="text-[11px] text-[#4B5563]">
-                                {formatInr(group.subtotal)} + {group.deliveryFee != null ? formatInr(group.deliveryFee) : '--'} {isHi ? 'डिलीवरी' : 'del'} + ₹3 {isHi ? 'शुल्क' : 'fee'}
+                                {formatInr(group.subtotal)} + {group.deliveryFee != null ? formatInr(group.deliveryFee) : '--'} {isHi ? 'डिलीवरी' : 'del'} + {formatInr(group.platformFee)} {isHi ? 'शुल्क' : 'fee'}
                               </div>
                             </div>
                             <button
@@ -4449,8 +4478,8 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                   <p className="text-xs text-[#4B5563] leading-relaxed whitespace-pre-line">
                     {dp.return_policy_summary ||
                       (isHi
-                        ? '• जाँचा-परखा सामान सीधे स्थानीय दुकानदार से।\n• आपके पते के 8.0 किमी के अंदर गाँव डिलीवरी।\n• सिर्फ ₹3.00 प्लेटफ़ॉर्म चार्ज व 2 मिनट (120 सेकंड) में ऑर्डर कैंसिल सुरक्षा।'
-                        : '• Authentic items fulfilled directly by the local seller.\n• Local doorstep delivery within 8.0 km of your store.\n• Flat ₹3.00 platform fee with 120s (2-minute) cancellation & category return support.')}
+                        ? '• जाँचा-परखा सामान सीधे स्थानीय दुकानदार से।\n• आपके पते के 8.0 किमी के अंदर गाँव डिलीवरी।\n• सिर्फ ₹5.00 प्लेटफ़ॉर्म चार्ज व 2 मिनट (120 सेकंड) में ऑर्डर कैंसिल सुरक्षा।'
+                        : '• Authentic items fulfilled directly by the local seller.\n• Local doorstep delivery within 8.0 km of your store.\n• Flat ₹5.00 platform fee with 120s (2-minute) cancellation & category return support.')}
                   </p>
                   <a href="https://www.apnagaonbazaar.in/terms#refunds" target="_blank" rel="noreferrer" className="inline-block text-xs font-bold text-[#0C8346] underline">
                     {isHi ? 'वापसी और पेमेंट नियम पढ़ें →' : 'View Return, Exchange & Payment Policies →'}

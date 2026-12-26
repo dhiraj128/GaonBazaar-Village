@@ -68,7 +68,9 @@ from app.services.payout_service import (
     validate_and_normalize_bank,
     validate_and_normalize_upi,
 )
+from app.api.v1.app_config import fetch_active_app_config, is_launch_offer_effective
 from app.services.pricing_service import (
+    calculate_delivery_fee,
     calculate_order_totals,
     calculate_vendor_order_earnings,
     apply_vendor_online_deduction,
@@ -76,8 +78,58 @@ from app.services.pricing_service import (
     compute_authoritative_runner_ledger,
     compute_authoritative_vendor_ledger,
     compute_item_pricing,
+    evaluate_launch_offer_delivery,
     get_category_pricing_rule,
 )
+
+
+def _normalize_phone_10(raw_phone: Optional[str]) -> str:
+    digits = "".join(ch for ch in str(raw_phone or "") if ch.isdigit())
+    return digits[-10:] if len(digits) >= 10 else digits
+
+
+async def _is_customer_first_order(
+    db: AsyncSession,
+    customer_id: Optional[str],
+    phone: Optional[str] = None,
+) -> bool:
+    """Returns True unless this user account or phone number already has a completed or paid order.
+    Cancelled, failed, abandoned, or unpaid pending attempts never consume the 1st-order offer."""
+    if not customer_id and not phone:
+        return True
+    p10 = _normalize_phone_10(phone)
+    user_ids = {customer_id} if customer_id else set()
+    phone_variants = set()
+    if p10:
+        phone_variants.update({p10, f"+91{p10}", f"91{p10}", f"0{p10}"})
+        if phone and str(phone).strip():
+            phone_variants.add(str(phone).strip())
+        u_rows = (await db.execute(select(User.id).where(User.phone.in_(list(phone_variants))))).scalars().all()
+        user_ids.update(u_rows)
+
+    match_clauses = []
+    if user_ids:
+        match_clauses.append(Order.customer_id.in_(list(user_ids)))
+    if phone_variants:
+        match_clauses.append(Order.delivery_phone.in_(list(phone_variants)))
+    if not match_clauses:
+        return True
+
+    excluded_statuses = ("CANCELLED", "PAYMENT_FAILED", "FAILED", "ABANDONED")
+    consumed_stmt = (
+        select(Order.id)
+        .where(
+            or_(*match_clauses),
+            Order.status.notin_(excluded_statuses),
+            or_(
+                Order.payment_status.in_(("PAID", "CAPTURED", "COMPLETED")),
+                Order.status == "DELIVERED",
+            ),
+        )
+        .limit(1)
+    )
+    existing = (await db.execute(consumed_stmt)).scalars().first()
+    return existing is None
 from app.services.catalog_service import _parse_json_dict, _parse_json_list
 from app.core.config import settings
 from app.core.ws import ws_manager
@@ -452,14 +504,24 @@ async def sync_cart(
     sync_pm = (data.payment_method or "ONLINE").strip().upper()
     is_cod = sync_pm == "COD"
 
+    cfg = await fetch_active_app_config(db)
+    offer_eff = is_launch_offer_effective(cfg)
+    viewer_uid = (payload or {}).get("sub")
+    viewer_phone = (payload or {}).get("phone")
+    if viewer_uid and not viewer_phone:
+        v_user = (await db.execute(select(User.phone).where(User.id == viewer_uid))).scalars().first()
+        viewer_phone = v_user
+    is_first = await _is_customer_first_order(db, viewer_uid, viewer_phone) if offer_eff else False
+
     if not has_coords or distance_km is None:
         from app.services.pricing_service import ACTIVE_PRICING_POLICY, COD_HANDLING_FEE_PAISE
         subtotal_paise = int(round(subtotal * 100))
-        platform_paise = int(round(ACTIVE_PRICING_POLICY["platform_fee"] * 100))
+        platform_paise = int(round(float(cfg.get("platform_fee", 5.0)) * 100))
         cod_paise = int(round(ACTIVE_PRICING_POLICY.get("cod_fee_paise", COD_HANDLING_FEE_PAISE))) if is_cod else 0
         return CartPriceBreakdown(
             subtotal=round(subtotal_paise / 100.0, 2),
             delivery_fee=None,
+            original_delivery_fee=None,
             platform_fee=round(platform_paise / 100.0, 2),
             cod_fee=round(cod_paise / 100.0, 2),
             total_amount=round((subtotal_paise + platform_paise + cod_paise) / 100.0, 2),
@@ -467,10 +529,29 @@ async def sync_cart(
             distance_km=None,
             estimated_arrival_minutes=None,
             distance_type=None,
+            offer_tag=None,
+            free_delivery_threshold=None,
+            is_first_order=is_first,
+            launch_offer_active=offer_eff,
             warning="Delivery distance and delivery fee require confirmed store and delivery coordinates.",
         )
 
-    totals = calculate_order_totals(subtotal, distance_km, payment_method="COD" if is_cod else "ONLINE")
+    base_delivery_fee = calculate_delivery_fee(distance_km)
+    offer_res = evaluate_launch_offer_delivery(
+        subtotal=subtotal,
+        distance_km=distance_km,
+        base_delivery_fee=base_delivery_fee,
+        is_first_order=is_first,
+        app_config=cfg,
+        offer_effective=offer_eff,
+    )
+    totals = calculate_order_totals(
+        subtotal,
+        distance_km,
+        payment_method="COD" if is_cod else "ONLINE",
+        delivery_fee_override=offer_res["delivery_fee"],
+        platform_fee_override=float(cfg.get("platform_fee", 5.0)),
+    )
 
     warning = None
     if not store.is_online or (store.owner is not None and not store.owner.is_active):
@@ -482,14 +563,19 @@ async def sync_cart(
     return CartPriceBreakdown(
         subtotal=totals["subtotal"],
         delivery_fee=totals["delivery_fee"],
-        platform_fee=totals["platform_fee"], # Strict ₹3.00
+        original_delivery_fee=offer_res["original_delivery_fee"],
+        platform_fee=totals["platform_fee"],
         cod_fee=totals["cod_fee"],
         total_amount=totals["total_amount"],
         is_serviceable=is_serv,
         distance_km=distance_km,
         estimated_arrival_minutes=estimate_delivery_minutes(distance_km, include_prep_buffer=True) if is_serv else None,
         distance_type=distance_source,
-        warning=warning
+        offer_tag=offer_res["offer_tag"],
+        free_delivery_threshold=offer_res["free_delivery_threshold"],
+        is_first_order=is_first,
+        launch_offer_active=offer_eff,
+        warning=warning,
     )
 
 @router.post("/orders", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
@@ -814,7 +900,26 @@ async def create_order(
                 "cancellations/refusals. You can still place orders using online UPI, Card, or NetBanking."
             ),
         )
-    totals = calculate_order_totals(subtotal, dist_km, payment_method=payment_method)
+    cfg = await fetch_active_app_config(db)
+    offer_eff = is_launch_offer_effective(cfg)
+    cust_phone = getattr(cust_user, "phone", None) or (address.phone if address else None)
+    is_first = await _is_customer_first_order(db, customer_id, cust_phone) if offer_eff else False
+    base_delivery_fee = calculate_delivery_fee(dist_km)
+    offer_res = evaluate_launch_offer_delivery(
+        subtotal=subtotal,
+        distance_km=dist_km,
+        base_delivery_fee=base_delivery_fee,
+        is_first_order=is_first,
+        app_config=cfg,
+        offer_effective=offer_eff,
+    )
+    totals = calculate_order_totals(
+        subtotal,
+        dist_km,
+        payment_method=payment_method,
+        delivery_fee_override=offer_res["delivery_fee"],
+        platform_fee_override=float(cfg.get("platform_fee", 5.0)),
+    )
     
     now = datetime.now(timezone.utc)
     cancel_until = now + timedelta(seconds=settings.CUSTOMER_CANCEL_WINDOW_SECONDS)
@@ -1000,8 +1105,10 @@ async def create_order(
         status="PLACED",
         subtotal=totals["subtotal"],
         delivery_fee=totals["delivery_fee"],
+        original_delivery_fee=offer_res["original_delivery_fee"],
+        offer_tag=offer_res["offer_tag"],
         runner_payout=calculate_runner_payout(dist_km),
-        platform_fee=totals["platform_fee"], # Strict ₹3.00
+        platform_fee=totals["platform_fee"], # Dynamic app_config platform fee (default ₹5.00)
         cod_fee=totals["cod_fee"], # Strict ₹10.00 only for COD
         total_amount=totals["total_amount"],
         payment_method=payment_method,
@@ -3436,9 +3543,11 @@ def _build_order_response_obj(
         status=order.status,
         subtotal=order.subtotal,
         delivery_fee=order.delivery_fee,
+        original_delivery_fee=getattr(order, "original_delivery_fee", None),
         platform_fee=order.platform_fee,
         cod_fee=float(getattr(order, "cod_fee", None) or 0.0),
         total_amount=order.total_amount,
+        offer_tag=getattr(order, "offer_tag", None),
         payment_method=order.payment_method,
         payment_submethod=getattr(order, "payment_submethod", None),
         payment_status=order.payment_status,

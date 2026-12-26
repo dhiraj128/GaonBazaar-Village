@@ -32,6 +32,13 @@ class _CartTabState extends State<CartTab> {
           }
         });
       }
+      if (storeId.isNotEmpty && state.hasConfirmedAddress) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            state.syncCartQuoteForStore(storeId);
+          }
+        });
+      }
     }
   }
 
@@ -181,6 +188,7 @@ class _CartTabState extends State<CartTab> {
                               children: [
                                 GBProductImage(
                                   imageUrl: p.imageUrl,
+                                  category: p.category,
                                   width: 54,
                                   height: 54,
                                   borderRadius: 8,
@@ -352,12 +360,25 @@ class _CartTabState extends State<CartTab> {
                                           : loc.tr('delivery_fee'),
                                       isPricingLoading
                                           ? '...'
-                                          : (storeHasFee ? '₹${storeDelivery.toStringAsFixed(0)}' : '--'),
+                                          : (storeHasFee
+                                              ? (storeDelivery == 0
+                                                  ? 'FREE'
+                                                  : '₹${storeDelivery.toStringAsFixed(0)}')
+                                              : '--'),
+                                      strikeValue: (!isPricingLoading &&
+                                              storeHasFee &&
+                                              storeDelivery == 0 &&
+                                              state.originalDeliveryFeeForStore(sid) > 0)
+                                          ? '₹${state.originalDeliveryFeeForStore(sid).toStringAsFixed(0)}'
+                                          : null,
+                                      valueColor: (!isPricingLoading && storeHasFee && storeDelivery == 0)
+                                          ? const Color(0xFF0C8346)
+                                          : null,
                                     ),
                                     const SizedBox(height: 4),
                                     _buildBillRow(
                                       loc.isHindi ? 'प्लेटफ़ॉर्म चार्ज' : 'Platform Fee',
-                                      '₹3',
+                                      '₹${state.appPlatformFee.toStringAsFixed(0)}',
                                     ),
                                     const Divider(height: 14),
                                     Row(
@@ -516,7 +537,22 @@ class _CartTabState extends State<CartTab> {
                         const SizedBox(height: 8),
                         _buildBillRow(
                           loc.tr('delivery_fee'),
-                          deliveryFeeText,
+                          (!isMultiStore && hasPrimaryFee && state.deliveryFeeForStore(primaryStoreId) == 0)
+                              ? 'FREE (Launch Offer)'
+                              : deliveryFeeText,
+                          strikeValue: (!isMultiStore &&
+                                  !isPricingLoading &&
+                                  hasPrimaryFee &&
+                                  state.deliveryFeeForStore(primaryStoreId) == 0 &&
+                                  state.originalDeliveryFeeForStore(primaryStoreId) > 0)
+                              ? '₹${state.originalDeliveryFeeForStore(primaryStoreId).toStringAsFixed(0)}'
+                              : null,
+                          valueColor: (!isMultiStore &&
+                                  !isPricingLoading &&
+                                  hasPrimaryFee &&
+                                  state.deliveryFeeForStore(primaryStoreId) == 0)
+                              ? const Color(0xFF0C8346)
+                              : null,
                         ),
                         if (!isMultiStore && hasPrimaryFee)
                           Padding(
@@ -577,7 +613,7 @@ class _CartTabState extends State<CartTab> {
                         const SizedBox(height: 8),
                         _buildBillRow(
                           loc.isHindi ? 'प्लेटफ़ॉर्म चार्ज' : 'Platform Fee',
-                          '₹${(storeIds.length * 3).toStringAsFixed(0)}',
+                          '₹${(storeIds.length * state.appPlatformFee).toStringAsFixed(0)}',
                         ),
                         const Divider(height: 24),
                         Row(
@@ -608,6 +644,94 @@ class _CartTabState extends State<CartTab> {
                   const SizedBox(height: 20),
                 ],
               ),
+            ),
+
+            // Dynamic Launch Offer Free-Delivery Progress Bar (only when launch_offer_active && dist <= max_free_delivery_km)
+            Builder(
+              builder: (context) {
+                final storeDist = state.distanceKmForStore(primaryStoreId);
+                if (isMultiStore ||
+                    !state.isLaunchOfferActiveNow ||
+                    !hasPrimaryFee ||
+                    storeDist == null ||
+                    storeDist > state.maxFreeDeliveryKm) {
+                  return const SizedBox.shrink();
+                }
+                final offer = state.evaluateDeliveryOfferForStore(primaryStoreId);
+                final threshold = offer.freeDeliveryThreshold;
+                if (threshold == null || threshold <= 0) return const SizedBox.shrink();
+                final subtotal = state.subtotalForStore(primaryStoreId);
+                final isUnlocked = offer.deliveryFee == 0 && offer.originalDeliveryFee > 0;
+                final remaining = (threshold - subtotal).clamp(0.0, threshold).ceil();
+                final progress = (subtotal / threshold).clamp(0.0, 1.0);
+                final savedStr = offer.originalDeliveryFee.toStringAsFixed(0);
+                final msg = isUnlocked
+                    ? 'FREE Delivery Unlocked! You saved ₹$savedStr with Launch Offer.'
+                    : (offer.isFirstOrder
+                        ? 'Add ₹$remaining more to unlock FREE Delivery on your 1st order!'
+                        : 'Add ₹$remaining more to unlock FREE Delivery!');
+                return Container(
+                  key: const ValueKey('cart_free_delivery_progress'),
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                  decoration: BoxDecoration(
+                    color: isUnlocked
+                        ? (isDark ? const Color(0xFF0E3A24) : const Color(0xFFEAF7EF))
+                        : (isDark ? const Color(0xFF2B2412) : const Color(0xFFFFF8E6)),
+                    border: Border(
+                      top: BorderSide(
+                        color: isUnlocked
+                            ? const Color(0xFF15803D).withValues(alpha: 0.35)
+                            : const Color(0xFFD97706).withValues(alpha: 0.35),
+                      ),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            isUnlocked ? Icons.check_circle_rounded : Icons.local_shipping_outlined,
+                            size: 16,
+                            color: isUnlocked ? const Color(0xFF15803D) : const Color(0xFFB45309),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              msg,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: isUnlocked
+                                    ? (isDark ? const Color(0xFF86EFAC) : const Color(0xFF14532D))
+                                    : (isDark ? const Color(0xFFFDE68A) : const Color(0xFF92400E)),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(99),
+                        child: LinearProgressIndicator(
+                          value: isUnlocked ? 1.0 : progress,
+                          minHeight: 5,
+                          backgroundColor: isUnlocked
+                              ? const Color(0xFF15803D).withValues(alpha: 0.18)
+                              : const Color(0xFFD97706).withValues(alpha: 0.18),
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            isUnlocked ? const Color(0xFF15803D) : const Color(0xFFD97706),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
 
             // Checkout Button Bottom Bar: Total on left, Checkout on right (~45% width)
@@ -721,11 +845,17 @@ class _CartTabState extends State<CartTab> {
     );
   }
 
-  Widget _buildBillRow(String label, String value) {
+  Widget _buildBillRow(
+    String label,
+    String value, {
+    String? strikeValue,
+    Color? valueColor,
+  }) {
     return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(
+        Flexible(
           child: Text(
             label,
             maxLines: 2,
@@ -734,12 +864,31 @@ class _CartTabState extends State<CartTab> {
           ),
         ),
         const SizedBox(width: 10),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.end,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            if (strikeValue != null) ...[
+              Text(
+                strikeValue,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Colors.grey,
+                  decoration: TextDecoration.lineThrough,
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              value,
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: valueColor,
+              ),
+            ),
+          ],
         ),
       ],
     );

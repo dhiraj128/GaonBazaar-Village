@@ -181,7 +181,7 @@ async def test_bolo_tools_fashion_specs_cart_and_forbidden_order_guard():
         )
         assert added["success"] is True
         assert added["cart"]["subtotal"] == 2998.0
-        assert added["cart"]["platform_fee"] == 3.0
+        assert added["cart"]["platform_fee"] == 5.0
         assert added["cart"]["total_amount"] > 2998.0
 
         # Strict backend order/payment block

@@ -91,10 +91,10 @@ class _AboutGaonBazaarScreenState extends State<AboutGaonBazaarScreen> {
     {
       'titleEn': '5. Exactly how much are platform fee, delivery fee, and COD fee?',
       'bodyEn':
-          'We keep pricing completely open and predictable:\n• Item prices: Set by participating local stores (with transparent category rules).\n• Platform fee: Flat ₹3.00 per order.\n• Delivery fee (by distance): 0–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35.\n• Online payment handling: ₹0 (free).\n• Cash on Delivery (COD) handling: ₹10.00 only when you pick COD.\nThere are no hidden surge fees.',
+          'We keep pricing completely open and predictable:\n• Item prices: Set by participating local stores (with transparent category rules).\n• Platform fee: Flat ₹5.00 per order.\n• Delivery fee (by distance): 0–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35.\n• Online payment handling: ₹0 (free).\n• Cash on Delivery (COD) handling: ₹10.00 only when you pick COD.\nThere are no hidden surge fees.',
       'titleHi': '5. प्लेटफ़ॉर्म शुल्क, डिलीवरी शुल्क और COD शुल्क कितना लगता है?',
       'bodyHi':
-          'हमारा हर शुल्क बिल्कुल साफ़ और तय है:\n• सामान का दाम: पास की स्थानीय दुकान द्वारा तय।\n• प्लेटफ़ॉर्म शुल्क: हर ऑर्डर पर तय ₹3.00।\n• दूरी के हिसाब से डिलीवरी शुल्क: 0–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35।\n• ऑनलाइन पेमेंट चार्ज: ₹0 (बिल्कुल मुफ़्त)।\n• कैश ऑन डिलीवरी (COD) चार्ज: केवल COD चुनने पर ₹10.00।\nकोई छिपा हुआ सर्ज चार्ज नहीं है।',
+          'हमारा हर शुल्क बिल्कुल साफ़ और तय है:\n• सामान का दाम: पास की स्थानीय दुकान द्वारा तय।\n• प्लेटफ़ॉर्म शुल्क: हर ऑर्डर पर तय ₹5.00।\n• दूरी के हिसाब से डिलीवरी शुल्क: 0–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35।\n• ऑनलाइन पेमेंट चार्ज: ₹0 (बिल्कुल मुफ़्त)।\n• कैश ऑन डिलीवरी (COD) चार्ज: केवल COD चुनने पर ₹10.00।\nकोई छिपा हुआ सर्ज चार्ज नहीं है।',
     },
     {
       'titleEn': '6. Which payment methods can I use at checkout?',
@@ -537,7 +537,7 @@ class _AboutGaonBazaarScreenState extends State<AboutGaonBazaarScreen> {
                   style: const TextStyle(fontSize: 13.5, height: 1.5),
                 ),
                 const SizedBox(height: 12),
-                _feeRow(isHi ? 'प्लेटफ़ॉर्म शुल्क (हर ऑर्डर पर तय)' : 'Platform Fee (fixed per order)', '₹3.00', isDark),
+                _feeRow(isHi ? 'प्लेटफ़ॉर्म शुल्क (हर ऑर्डर पर तय)' : 'Platform Fee (fixed per order)', '₹5.00', isDark),
                 _feeRow(isHi ? 'दूरी 0–2 किमी डिलीवरी शुल्क' : 'Delivery Fee (0–2 km)', '₹15.00', isDark),
                 _feeRow(isHi ? 'दूरी 2–4 किमी डिलीवरी शुल्क' : 'Delivery Fee (2–4 km)', '₹20.00', isDark),
                 _feeRow(isHi ? 'दूरी 4–6 किमी डिलीवरी शुल्क' : 'Delivery Fee (4–6 km)', '₹25.00', isDark),

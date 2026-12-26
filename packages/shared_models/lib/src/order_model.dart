@@ -121,6 +121,8 @@ class GBOrder {
   final String status; // PLACED, ACCEPTED, PACKED, RUNNER_ASSIGNED, PICKED_UP, OUT_FOR_DELIVERY, DELIVERED, CANCELLED
   final double subtotal;
   final double deliveryFee;
+  final double? originalDeliveryFee;
+  final String? offerTag;
   final double platformFee;
   final double codFee;
   final double totalAmount;
@@ -176,6 +178,8 @@ class GBOrder {
     required this.status,
     required this.subtotal,
     required this.deliveryFee,
+    this.originalDeliveryFee,
+    this.offerTag,
     required this.platformFee,
     this.codFee = 0.0,
     required this.totalAmount,
@@ -247,6 +251,8 @@ class GBOrder {
       status: json['status'] as String,
       subtotal: (json['subtotal'] as num).toDouble(),
       deliveryFee: (json['delivery_fee'] as num).toDouble(),
+      originalDeliveryFee: (json['original_delivery_fee'] as num?)?.toDouble(),
+      offerTag: json['offer_tag'] as String?,
       platformFee: (json['platform_fee'] as num).toDouble(),
       codFee: (json['cod_fee'] as num?)?.toDouble() ?? 0.0,
       totalAmount: (json['total_amount'] as num).toDouble(),
@@ -332,6 +338,8 @@ class GBOrder {
       status: status ?? this.status,
       subtotal: subtotal,
       deliveryFee: deliveryFee,
+      originalDeliveryFee: originalDeliveryFee,
+      offerTag: offerTag,
       platformFee: platformFee,
       codFee: codFee ?? this.codFee,
       totalAmount: totalAmount ?? this.totalAmount,

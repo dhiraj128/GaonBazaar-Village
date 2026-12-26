@@ -89,7 +89,7 @@ async def test_price_manipulation_protection():
         order_data = order_res.json()
         expected_subtotal = actual_price * 2
         assert order_data["subtotal"] == expected_subtotal
-        assert order_data["platform_fee"] == 3.0 # Invariant ₹3.00
+        assert order_data["platform_fee"] == 5.0 # Dynamic app_config default ₹5.00
 
 @pytest.mark.asyncio
 async def test_order_cancellation_enforces_120s_window():

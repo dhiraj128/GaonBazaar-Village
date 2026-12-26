@@ -63,8 +63,8 @@ def test_multi_order_batch_payout_algorithm():
     assert batch["total_payout_paise"] == 6100
 
 def test_strict_platform_fee_and_deterministic_totals():
-    # Verify strict ₹3 platform fee
-    assert settings.PLATFORM_FEE == 3.0
+    # Verify default ₹5 platform fee
+    assert settings.PLATFORM_FEE == 5.0
     
     subtotal = 200.0
     distance_km = 0.8 # 500 m - 1 km slab: ₹10 delivery fee
@@ -72,5 +72,5 @@ def test_strict_platform_fee_and_deterministic_totals():
     
     assert totals["subtotal"] == 200.0
     assert totals["delivery_fee"] == 10.0
-    assert totals["platform_fee"] == 3.0
-    assert totals["total_amount"] == 213.0 # 200 + 10 + 3
+    assert totals["platform_fee"] == 5.0
+    assert totals["total_amount"] == 215.0 # 200 + 10 + 5

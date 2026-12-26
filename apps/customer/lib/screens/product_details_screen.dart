@@ -1358,8 +1358,8 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                         const SizedBox(height: 8),
                         Text(
                           isHi
-                              ? '• जाँचा-परखा सामान सीधे स्थानीय दुकानदार (${widget.storeName}) से।\n• आपके पते के 8.0 किमी के अंदर गाँव डिलीवरी।\n• सिर्फ ₹3.00 प्लेटफ़ॉर्म चार्ज व 2 मिनट (120 सेकंड) में ऑर्डर कैंसिल सुरक्षा।'
-                              : '• Authentic items fulfilled directly by ${widget.storeName}.\n• Local doorstep delivery within 8.0 km of the store.\n• Flat ₹3.00 platform fee with 120s (2-minute) cancellation protection & category return support.',
+                              ? '• जाँचा-परखा सामान सीधे स्थानीय दुकानदार (${widget.storeName}) से।\n• आपके पते के 8.0 किमी के अंदर गाँव डिलीवरी।\n• सिर्फ ₹5.00 प्लेटफ़ॉर्म चार्ज व 2 मिनट (120 सेकंड) में ऑर्डर कैंसिल सुरक्षा।'
+                              : '• Authentic items fulfilled directly by ${widget.storeName}.\n• Local doorstep delivery within 8.0 km of the store.\n• Flat ₹5.00 platform fee with 120s (2-minute) cancellation protection & category return support.',
                           style: TextStyle(
                             fontSize: 12,
                             height: 1.5,

@@ -49,7 +49,9 @@ class GBCartSummary {
   final String? storeName;
   final double subtotal;
   final double deliveryFee;
-  final double platformFee; // Strict ₹3.00
+  final double? originalDeliveryFee;
+  final String? offerTag;
+  final double platformFee; // Dynamic app_config platform fee (default ₹5.00)
   final double totalAmount;
   final bool isServiceable;
   final double? distanceKm;
@@ -60,7 +62,9 @@ class GBCartSummary {
     this.storeName,
     required this.subtotal,
     required this.deliveryFee,
-    this.platformFee = 3.0,
+    this.originalDeliveryFee,
+    this.offerTag,
+    this.platformFee = 5.0,
     required this.totalAmount,
     this.isServiceable = true,
     this.distanceKm,

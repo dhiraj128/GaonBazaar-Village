@@ -400,7 +400,9 @@ class Order(Base):
     status = Column(String(30), default="PLACED")
     subtotal = Column(Float, nullable=False)
     delivery_fee = Column(Float, nullable=False)
-    platform_fee = Column(Float, default=3.0) # Strict ₹3 platform fee
+    original_delivery_fee = Column(Float, nullable=True)
+    offer_tag = Column(String(40), nullable=True)
+    platform_fee = Column(Float, default=5.0) # Dynamic app_config platform fee (default ₹5.00)
     cod_fee = Column(Float, default=0.0) # Strict ₹10 handling fee when Cash on Delivery (COD) is selected
     total_amount = Column(Float, nullable=False)
     distance_km = Column(Float, default=None, nullable=True)
@@ -905,6 +907,28 @@ class PlatformSetting(Base):
     key = Column(String(64), primary_key=True)
     value_json = Column(Text, nullable=False)
     updated_by = Column(String(36), nullable=True)
+    updated_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class AppConfig(Base):
+    """Dynamic launch-offer, platform fee, and customer home banner configuration."""
+    __tablename__ = "app_config"
+
+    id = Column(Integer, primary_key=True, default=1)
+    launch_offer_active = Column(Boolean, default=True, nullable=False)
+    launch_offer_end_date = Column(String(64), nullable=True)
+    platform_fee = Column(Float, default=5.0, nullable=False)
+    max_free_delivery_km = Column(Float, default=3.0, nullable=False)
+    first_order_free_min = Column(Float, default=99.0, nullable=False)
+    free_delivery_2km_min = Column(Float, default=199.0, nullable=False)
+    free_delivery_3km_min = Column(Float, default=299.0, nullable=False)
+    banner_badge = Column(String(120), default="GRAND LAUNCH OFFER • LIMITED TIME", nullable=False)
+    banner_headline = Column(String(180), default="FREE Delivery on Your 1st Order (₹99+)", nullable=False)
+    banner_subtext = Column(
+        Text,
+        default="Plus FREE delivery on ₹199+ (within 2 km) & ₹299+ (up to 3 km) from your nearby local shops.",
+        nullable=False,
+    )
     updated_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
 
 

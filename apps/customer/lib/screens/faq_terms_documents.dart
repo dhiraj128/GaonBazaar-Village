@@ -30,10 +30,10 @@ class TermsOfUseScreen extends StatelessWidget {
       },
       {
         'icon': Icons.currency_rupee_outlined,
-        'title': isHi ? '3. दाम, ₹3.00 प्लेटफ़ॉर्म चार्ज और डिलीवरी चार्ज' : '3. Pricing, ₹3.00 Platform Fee & Delivery Tiers',
+        'title': isHi ? '3. दाम, ₹5.00 प्लेटफ़ॉर्म चार्ज और डिलीवरी चार्ज' : '3. Pricing, ₹5.00 Platform Fee & Delivery Tiers',
         'body': isHi
-            ? 'बिल में सामान का दाम, तय ₹3.00 प्लेटफ़ॉर्म चार्ज, दूरी के हिसाब से डिलीवरी चार्ज (0–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35), और सिर्फ कैश ऑन डिलीवरी (COD) चुनने पर ₹10.00 COD चार्ज जुड़ता है।'
-            : 'Order totals comprise itemized store prices, a fixed ₹3.00 platform fee, distance-based delivery fees (0–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35), and a ₹10.00 Cash on Delivery handling fee when COD is chosen (₹0 handling fee on UPI/Online).',
+            ? 'बिल में सामान का दाम, तय ₹5.00 प्लेटफ़ॉर्म चार्ज, दूरी के हिसाब से डिलीवरी चार्ज (0–500 मी: ₹5 | 500 मी–1 किमी: ₹10 | 1–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35), और सिर्फ कैश ऑन डिलीवरी (COD) चुनने पर ₹10.00 COD चार्ज जुड़ता है।'
+            : 'Order totals comprise itemized store prices, a fixed ₹5.00 platform fee, distance-based delivery fees (0–500 m: ₹5 | 500 m–1 km: ₹10 | 1–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35), and a ₹10.00 Cash on Delivery handling fee when COD is chosen (₹0 handling fee on UPI/Online).',
       },
       {
         'icon': Icons.account_balance_wallet_outlined,
@@ -215,12 +215,12 @@ class _MarketplacePoliciesScreenState extends State<MarketplacePoliciesScreen> {
       },
       {
         'category': 'Payments',
-        'badge': isHi ? 'तय ₹3.00' : '₹3.00 Platform Fee',
+        'badge': isHi ? 'तय ₹5.00' : '₹5.00 Platform Fee',
         'icon': Icons.receipt_long_outlined,
         'title': isHi ? '3. साफ दाम, प्लेटफ़ॉर्म और डिलीवरी चार्ज' : '3. Pricing, Platform Fee & Distance Delivery Tiers',
         'body': isHi
-            ? 'हर ऑर्डर पर ₹3.00 का तय प्लेटफ़ॉर्म चार्ज लगता है। दूरी के हिसाब से 4-स्तर का डिलीवरी चार्ज: 0–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35।'
-            : 'Every order carries a fixed ₹3.00 platform fee and distance-based 4-tier delivery fee: 0–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35, with zero hidden surge charges.',
+            ? 'हर ऑर्डर पर ₹5.00 का तय प्लेटफ़ॉर्म चार्ज लगता है। दूरी के हिसाब से डिलीवरी चार्ज: 0–500 मी: ₹5 | 500 मी–1 किमी: ₹10 | 1–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35।'
+            : 'Every order carries a fixed ₹5.00 platform fee and distance-based delivery fee: 0–500 m: ₹5 | 500 m–1 km: ₹10 | 1–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35, with zero hidden surge charges.',
         'bullets': isHi
             ? ['UPI और ऑनलाइन पेमेंट पर ₹0 हैंडलिंग चार्ज', 'COD चुनने पर ₹10.00 कैश हैंडलिंग चार्ज लगता है']
             : ['₹0 payment handling fee on all online orders', '₹10.00 Cash on Delivery handling fee applies strictly to COD orders'],
@@ -319,8 +319,8 @@ class _MarketplacePoliciesScreenState extends State<MarketplacePoliciesScreen> {
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
                       hintText: isHi
-                          ? 'नियम खोजें (जैसे 8 किमी, ₹3, रिफ़ंड, COD)'
-                          : 'Search policies (e.g. 8 km, ₹3, refund, COD)',
+                          ? 'नियम खोजें (जैसे 8 किमी, ₹5, रिफ़ंड, COD)'
+                          : 'Search policies (e.g. 8 km, ₹5, refund, COD)',
                       prefixIcon: const Icon(Icons.search, size: 20),
                       suffixIcon: _searchCtrl.text.isNotEmpty
                           ? IconButton(

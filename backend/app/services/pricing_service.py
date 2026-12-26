@@ -493,8 +493,8 @@ COD_HANDLING_FEE_PAISE = 1000
 # Configurable in-memory active pricing policy (can be updated via Admin API)
 ACTIVE_PRICING_POLICY = {
     "version": "v4_rural_8km_4tier",
-    "platform_fee": 3.0,
-    "platform_fee_paise": 300,
+    "platform_fee": 5.0,
+    "platform_fee_paise": 500,
     "cod_fee": COD_HANDLING_FEE,
     "cod_fee_paise": COD_HANDLING_FEE_PAISE,
     "max_geofence_km": 8.0,
@@ -618,14 +618,120 @@ def calculate_batch_payout(num_orders: int, route_distance_km: float) -> Dict[st
         "total_payout_paise": total_payout_paise,
     }
 
-def calculate_order_totals(subtotal: float, distance_km: float, payment_method: str = "ONLINE") -> Dict[str, float]:
+def evaluate_launch_offer_delivery(
+    *,
+    subtotal: float,
+    distance_km: float,
+    base_delivery_fee: float,
+    is_first_order: bool,
+    app_config: Dict[str, Any],
+    offer_effective: bool,
+) -> Dict[str, Any]:
     """
-    Calculates subtotal, delivery fee, platform fee (strict ₹3.00), COD handling fee (₹10.00 only for COD), and final amount.
+    Applies the dynamic Launch Offer free-delivery override strictly within max_free_delivery_km (3.0 km)
+    without modifying any base distance-tier delivery fee slabs.
+    """
+    max_free_km = float(app_config.get("max_free_delivery_km", 3.0))
+    first_min = float(app_config.get("first_order_free_min", 99.0))
+    two_km_min = float(app_config.get("free_delivery_2km_min", 199.0))
+    three_km_min = float(app_config.get("free_delivery_3km_min", 299.0))
+
+    if not offer_effective or distance_km > max_free_km:
+        return {
+            "delivery_fee": float(base_delivery_fee),
+            "original_delivery_fee": float(base_delivery_fee),
+            "offer_tag": None,
+            "free_delivery_threshold": None,
+        }
+
+    if is_first_order:
+        threshold = first_min
+        if subtotal >= first_min:
+            return {
+                "delivery_fee": 0.0,
+                "original_delivery_fee": float(base_delivery_fee),
+                "offer_tag": "FIRST_ORDER_FREE",
+                "free_delivery_threshold": threshold,
+            }
+        # Also allow repeat-order tier if somehow lower/configured differently
+        if distance_km <= 2.0 and subtotal >= two_km_min:
+            return {
+                "delivery_fee": 0.0,
+                "original_delivery_fee": float(base_delivery_fee),
+                "offer_tag": "LAUNCH_FREE_2KM",
+                "free_delivery_threshold": two_km_min,
+            }
+        if 2.0 < distance_km <= max_free_km and subtotal >= three_km_min:
+            return {
+                "delivery_fee": 0.0,
+                "original_delivery_fee": float(base_delivery_fee),
+                "offer_tag": "LAUNCH_FREE_3KM",
+                "free_delivery_threshold": three_km_min,
+            }
+        return {
+            "delivery_fee": float(base_delivery_fee),
+            "original_delivery_fee": float(base_delivery_fee),
+            "offer_tag": None,
+            "free_delivery_threshold": threshold,
+        }
+
+    if distance_km <= 2.0:
+        threshold = two_km_min
+        if subtotal >= two_km_min:
+            return {
+                "delivery_fee": 0.0,
+                "original_delivery_fee": float(base_delivery_fee),
+                "offer_tag": "LAUNCH_FREE_2KM",
+                "free_delivery_threshold": threshold,
+            }
+        return {
+            "delivery_fee": float(base_delivery_fee),
+            "original_delivery_fee": float(base_delivery_fee),
+            "offer_tag": None,
+            "free_delivery_threshold": threshold,
+        }
+
+    threshold = three_km_min
+    if subtotal >= three_km_min:
+        return {
+            "delivery_fee": 0.0,
+            "original_delivery_fee": float(base_delivery_fee),
+            "offer_tag": "LAUNCH_FREE_3KM",
+            "free_delivery_threshold": threshold,
+        }
+    return {
+        "delivery_fee": float(base_delivery_fee),
+        "original_delivery_fee": float(base_delivery_fee),
+        "offer_tag": None,
+        "free_delivery_threshold": threshold,
+    }
+
+
+def calculate_order_totals(
+    subtotal: float,
+    distance_km: float,
+    payment_method: str = "ONLINE",
+    *,
+    delivery_fee_override: Optional[float] = None,
+    platform_fee_override: Optional[float] = None,
+) -> Dict[str, float]:
+    """
+    Calculates subtotal, delivery fee, platform fee (from app_config, default ₹5.00), COD handling fee (₹10.00 only for COD), and final amount.
     All computed with deterministic integer-paise arithmetic to eliminate floating-point drift.
     """
     subtotal_paise = int(round(subtotal * 100))
-    delivery_fee_paise = calculate_delivery_fee_paise(distance_km)
-    platform_fee_paise = int(round(ACTIVE_PRICING_POLICY["platform_fee"] * 100))
+    base_delivery_fee_paise = calculate_delivery_fee_paise(distance_km)
+    delivery_fee_paise = (
+        int(round(max(0.0, float(delivery_fee_override)) * 100))
+        if delivery_fee_override is not None
+        else base_delivery_fee_paise
+    )
+    eff_platform_fee = (
+        max(0.0, float(platform_fee_override))
+        if platform_fee_override is not None
+        else float(ACTIVE_PRICING_POLICY["platform_fee"])
+    )
+    platform_fee_paise = int(round(eff_platform_fee * 100))
     normalized_method = (payment_method or "ONLINE").strip().upper()
     cod_fee_paise = int(round(ACTIVE_PRICING_POLICY.get("cod_fee_paise", COD_HANDLING_FEE_PAISE))) if normalized_method == "COD" else 0
     total_amount_paise = subtotal_paise + delivery_fee_paise + platform_fee_paise + cod_fee_paise
@@ -633,9 +739,10 @@ def calculate_order_totals(subtotal: float, distance_km: float, payment_method: 
     return {
         "subtotal": round(subtotal_paise / 100.0, 2),
         "delivery_fee": round(delivery_fee_paise / 100.0, 2),
+        "original_delivery_fee": round(base_delivery_fee_paise / 100.0, 2),
         "platform_fee": round(platform_fee_paise / 100.0, 2),
         "cod_fee": round(cod_fee_paise / 100.0, 2),
-        "total_amount": round(total_amount_paise / 100.0, 2)
+        "total_amount": round(total_amount_paise / 100.0, 2),
     }
 
 

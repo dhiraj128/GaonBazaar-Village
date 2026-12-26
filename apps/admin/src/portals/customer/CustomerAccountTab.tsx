@@ -266,8 +266,8 @@ export const CustomerAccountTab: React.FC<Props> = ({
     {
       q: isHi ? '2. प्लेटफ़ॉर्म शुल्क और डिलीवरी शुल्क कितना लगता है?' : '2. What are the platform fee and delivery charges?',
       a: isHi
-        ? 'हर ऑर्डर पर ₹3.00 निश्चित प्लेटफ़ॉर्म शुल्क है। डिलीवरी शुल्क दूरी के अनुसार: 0–2 किमी ₹15 | 2–4 किमी ₹20 | 4–6 किमी ₹25 | 6–8 किमी ₹35।'
-        : 'Fixed ₹3.00 platform fee per order. Distance-based delivery fee: 0–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35.',
+        ? 'हर ऑर्डर पर ₹5.00 निश्चित प्लेटफ़ॉर्म शुल्क है। डिलीवरी शुल्क दूरी के अनुसार: 0–500 मी ₹5 | 500 मी–1 किमी ₹10 | 1–2 किमी ₹15 | 2–4 किमी ₹20 | 4–6 किमी ₹25 | 6–8 किमी ₹35।'
+        : 'Fixed ₹5.00 platform fee per order. Distance-based delivery fee: 0–500 m: ₹5 | 500 m–1 km: ₹10 | 1–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35.',
     },
     {
       q: isHi ? '3. कौन-कौन से भुगतान तरीके उपलब्ध हैं?' : '3. Which payment methods are accepted?',

@@ -845,7 +845,7 @@ async def _ensure_sandbox_order(
     unit_price = float(product.price if product else 45.0)
     subtotal = round(unit_price * 2, 2)
     delivery_fee = 15.0
-    platform_fee = 3.0
+    platform_fee = 5.0
     cod_fee = 10.0
     total_amount = round(subtotal + delivery_fee + platform_fee + cod_fee, 2)
     ord_obj = Order(

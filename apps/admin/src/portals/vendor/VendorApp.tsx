@@ -2083,7 +2083,7 @@ export const VendorApp: React.FC = () => {
                       <ShieldCheck className="w-5 h-5 text-[#16A34A] shrink-0" />
                       <div>
                         <div className="text-[13px] font-bold text-[#111827]">{isHi ? '0% दुकानदार कमीशन' : 'Vendor Commission (0%)'}</div>
-                        <div className="text-[11px] text-[#4B5563]">{isHi ? '0% कमीशन • ग्राहक चार्ज ₹3/ऑर्डर' : '0% Commission • ₹3 Customer Platform Fee'}</div>
+                        <div className="text-[11px] text-[#4B5563]">{isHi ? '0% कमीशन • ग्राहक चार्ज ₹5/ऑर्डर' : '0% Commission • ₹5 Customer Platform Fee'}</div>
                       </div>
                     </div>
                     <span className="text-[15px] font-black text-[#16A34A]">₹0</span>
@@ -3909,7 +3909,7 @@ export const VendorApp: React.FC = () => {
             </div>
             <div className="space-y-1.5 text-left text-xs">
               {[
-                { enTitle: '0% Commission & Pricing', enBody: 'Keep 100% of vendor selling price; ₹3/order customer platform fee applies separately.', hiTitle: '0% विक्रेता कमीशन', hiBody: 'आपकी कमाई पर कोई कमीशन नहीं; ₹3/ऑर्डर प्लेटफ़ॉर्म शुल्क ग्राहक के बिल पर लगता है।' },
+                { enTitle: '0% Commission & Pricing', enBody: 'Keep 100% of vendor selling price; ₹5/order customer platform fee applies separately.', hiTitle: '0% विक्रेता कमीशन', hiBody: 'आपकी कमाई पर कोई कमीशन नहीं; ₹5/ऑर्डर प्लेटफ़ॉर्म शुल्क ग्राहक के बिल पर लगता है।' },
                 { enTitle: 'Orders, Serial/IMEI & Handover PIN', enBody: 'Accept orders cleanly, optionally record IMEI/serials on electronics, and verify Runner 4-digit PIN on handover.', hiTitle: 'ऑर्डर व 4-अंकीय हैंडओवर पिन', hiBody: 'नए ऑर्डर स्वीकार करें और रनर के 4-अंकीय पिन की पुष्टि करके सामान सौंपें।' },
                 { enTitle: 'Ledger, Clearing & 48h Payout Cooldown', enBody: '₹0 gateway deduction on COD; prepaid fee+GST deducted transparently. Bank/UPI changes via OTP enforce 48h cooldown.', hiTitle: 'बहीखाता व OTP सुरक्षा', hiBody: 'COD बिक्री पर ₹0 शुल्क; बैंक/UPI बदलाव के बाद 48 घंटे का सुरक्षा कूलडाउन रहता है।' },
                 { enTitle: 'Aadhaar KYC & Support', enBody: 'Cryptographic UIDAI QR verification never stores raw Aadhaar numbers. Helpdesk: contact@apnagaonbazaar.in.', hiTitle: 'आधार सुरक्षा व मदद', hiBody: 'कच्चा आधार नंबर सेव नहीं होता। सहायता ईमेल: contact@apnagaonbazaar.in' },

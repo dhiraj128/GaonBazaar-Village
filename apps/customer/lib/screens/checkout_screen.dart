@@ -213,6 +213,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
     if (!_prefLoaded) {
       _prefLoaded = true;
       final state = AppStateProvider.of(context);
+      final sid = state.activeCheckoutStoreId;
+      if (sid != null && sid.isNotEmpty && state.hasConfirmedAddress) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            state.syncCartQuoteForStore(sid);
+          }
+        });
+      }
       final savedPref = widget.initialSection ?? state.preferredPaymentMethod;
       _selectedNetbankingBank ??= state.preferredNetbankingBank;
       final isCodAllowed = !(state.currentUser?.codDisabled ?? false);
@@ -1936,7 +1944,23 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
                             loc.tr('delivery_fee'),
                             deliveryPricingLoading
                                 ? (isHi ? 'गणना हो रही है…' : 'Calculating...')
-                                : (hasReadyPricing ? '₹${state.cartDeliveryFee.toStringAsFixed(0)}' : '--'),
+                                : (hasReadyPricing
+                                    ? (state.cartDeliveryFee == 0 && state.cartOriginalDeliveryFee > 0
+                                        ? 'FREE (Launch Offer)'
+                                        : '₹${state.cartDeliveryFee.toStringAsFixed(0)}')
+                                    : '--'),
+                            strikeValue: (!deliveryPricingLoading &&
+                                    hasReadyPricing &&
+                                    state.cartDeliveryFee == 0 &&
+                                    state.cartOriginalDeliveryFee > 0)
+                                ? '₹${state.cartOriginalDeliveryFee.toStringAsFixed(0)}'
+                                : null,
+                            valueColor: (!deliveryPricingLoading &&
+                                    hasReadyPricing &&
+                                    state.cartDeliveryFee == 0 &&
+                                    state.cartOriginalDeliveryFee > 0)
+                                ? const Color(0xFF0C8346)
+                                : null,
                           ),
                           const SizedBox(height: 4),
                           _buildCodFeeRow(isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', '₹${state.cartPlatformFee.toStringAsFixed(0)}'),
@@ -2061,7 +2085,23 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
                             loc.tr('delivery_fee'),
                             deliveryPricingLoading
                                 ? (isHi ? 'गणना हो रही है…' : 'Calculating...')
-                                : (hasReadyPricing ? '₹${state.cartDeliveryFee.toStringAsFixed(0)}' : '--'),
+                                : (hasReadyPricing
+                                    ? (state.cartDeliveryFee == 0 && state.cartOriginalDeliveryFee > 0
+                                        ? 'FREE (Launch Offer)'
+                                        : '₹${state.cartDeliveryFee.toStringAsFixed(0)}')
+                                    : '--'),
+                            strikeValue: (!deliveryPricingLoading &&
+                                    hasReadyPricing &&
+                                    state.cartDeliveryFee == 0 &&
+                                    state.cartOriginalDeliveryFee > 0)
+                                ? '₹${state.cartOriginalDeliveryFee.toStringAsFixed(0)}'
+                                : null,
+                            valueColor: (!deliveryPricingLoading &&
+                                    hasReadyPricing &&
+                                    state.cartDeliveryFee == 0 &&
+                                    state.cartOriginalDeliveryFee > 0)
+                                ? const Color(0xFF0C8346)
+                                : null,
                           ),
                           const SizedBox(height: 6),
                           _buildCodFeeRow(isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', '₹${state.cartPlatformFee.toStringAsFixed(0)}'),
@@ -2633,11 +2673,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
     );
   }
 
-  Widget _buildCodFeeRow(String label, String value, {bool highlight = false}) {
+  Widget _buildCodFeeRow(
+    String label,
+    String value, {
+    bool highlight = false,
+    String? strikeValue,
+    Color? valueColor,
+  }) {
     return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(
+        Flexible(
           child: Text(
             label,
             style: TextStyle(
@@ -2648,16 +2695,31 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
           ),
         ),
         const SizedBox(width: 10),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.end,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: highlight ? FontWeight.w800 : FontWeight.w600,
-              color: highlight ? Colors.orange.shade800 : null,
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            if (strikeValue != null) ...[
+              Text(
+                strikeValue,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: Colors.grey,
+                  decoration: TextDecoration.lineThrough,
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              value,
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: highlight ? FontWeight.w800 : FontWeight.w700,
+                color: valueColor ?? (highlight ? Colors.orange.shade800 : null),
+              ),
             ),
-          ),
+          ],
         ),
       ],
     );

@@ -1115,7 +1115,20 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
               {breakdown?.distance_km != null ? ` (${breakdown.distance_km.toFixed(1)} km)` : ''}
             </span>
             <span className="font-bold text-slate-900">
-              {deliveryFee !== null ? formatInr(deliveryFee) : (isHi ? 'पता चुनें' : 'Select address')}
+              {deliveryFee !== null ? (
+                deliveryFee === 0 && (breakdown?.original_delivery_fee ?? 0) > 0 ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="line-through text-slate-400 font-medium">
+                      {formatInr(breakdown!.original_delivery_fee!)}
+                    </span>
+                    <span className="text-[#0C8346] font-extrabold">FREE (Launch Offer)</span>
+                  </span>
+                ) : (
+                  formatInr(deliveryFee)
+                )
+              ) : (
+                isHi ? 'पता चुनें' : 'Select address'
+              )}
             </span>
           </div>
           <div className="flex justify-between text-slate-600">

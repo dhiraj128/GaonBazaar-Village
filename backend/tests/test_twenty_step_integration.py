@@ -114,7 +114,7 @@ async def test_twenty_step_integrated_journey():
         assert cart_check.status_code == 200
         cart_data = cart_check.json()
         assert cart_data["is_serviceable"] is True
-        assert cart_data["platform_fee"] == 3.0
+        assert cart_data["platform_fee"] == 5.0
         # Under category slab rule: gap (225 - 210 = Rs 15 <= Rs 20) -> platform markup is Rs 0
         assert cart_data["subtotal"] == 210.0
         
@@ -131,9 +131,9 @@ async def test_twenty_step_integrated_journey():
         order_id = order["id"]
         delivery_otp = order["delivery_otp"]
         assert order["status"] == "PLACED"
-        assert order["platform_fee"] == 3.0
+        assert order["platform_fee"] == 5.0
         assert order["cod_fee"] == 10.0
-        assert order["total_amount"] == 210.0 + order["delivery_fee"] + 3.0 + 10.0
+        assert order["total_amount"] == 210.0 + order["delivery_fee"] + 5.0 + 10.0
         
         # STEP 9: Verify Vendor receives the order
         v_orders = await client.get("/api/v1/vendor/orders", headers=v_headers)
@@ -210,5 +210,5 @@ async def test_twenty_step_integrated_journey():
         settlements = await client.get("/api/v1/admin/settlements", headers=adm_headers)
         assert settlements.status_code == 200
         settle_data = settlements.json()
-        assert settle_data["platform_fee_collected"] >= 3.0
+        assert settle_data["platform_fee_collected"] >= 5.0
         assert settle_data["vendor_payouts_due"] >= 210.0

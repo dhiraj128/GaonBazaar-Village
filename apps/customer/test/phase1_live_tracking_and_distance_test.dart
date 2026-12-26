@@ -280,12 +280,12 @@ void main() {
     expect(state.hasValidCartDistance, isFalse);
     expect(state.cartDeliveryFeeOrNull, isNull);
 
-    // With matching store coords -> preserves legitimate 0.0 km (Tier 1 ₹15)
+    // With matching store coords -> preserves legitimate 0.0 km (0-0.5 km slab ₹5)
     state.clearCart();
     state.addToCart(prod, 'Chaturshi Kirana', storeLatitude: 26.2500, storeLongitude: 85.3600);
     expect(state.cartDistanceKm, 0.0);
     expect(state.hasValidCartDistance, isTrue);
-    expect(state.cartDeliveryFee, 15.0);
+    expect(state.cartDeliveryFee, 5.0);
 
     // Clearing cart resets stored store coordinates
     state.clearCart();
@@ -623,9 +623,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(state.hasConfirmedAddress, isTrue);
       expect(state.hasValidCartDistance, isTrue);
-      expect(state.cartDeliveryFee, 15.0);
-      expect(find.text('₹15'), findsOneWidget);
-      expect(find.text('₹218'), findsWidgets); // 200 + 15 + 3 Platform Fee
+      expect(state.cartDeliveryFee, 5.0);
+      expect(find.text('₹5'), findsWidgets);
+      expect(find.text('₹210'), findsWidgets); // 200 + 5 + 5 Platform Fee
       expect(find.text('Proceed to Checkout'), findsOneWidget);
 
       // 3. Change address (~3.1 km north -> Tier 2 ₹20) -> fee updates automatically
@@ -643,16 +643,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(state.cartDeliveryFee, 20.0);
       expect(find.text('₹20'), findsOneWidget);
-      expect(find.text('₹223'), findsWidgets); // 200 + 20 + 3 Platform Fee
+      expect(find.text('₹225'), findsWidgets); // 200 + 20 + 5 Platform Fee
 
-      // 4. Checkout screen mirrors exact Tier 2 fee (₹20), Platform Fee (₹3), UPI (₹223), COD (+₹10 -> ₹233)
+      // 4. Checkout screen mirrors exact Tier 2 fee (₹20), Platform Fee (₹5), UPI (₹225), COD (+₹10 -> ₹235)
       await tester.pumpWidget(_wrapWithState(state, const CheckoutScreen(initialSection: 'COD')));
       await tester.pumpAndSettle();
       expect(find.text('Calculated after location'), findsNothing);
       expect(find.text('₹20'), findsWidgets);
-      expect(find.text('₹3'), findsWidgets);
-      expect(find.text('₹233'), findsWidgets);
-      expect(find.text('Confirm COD Order (₹233)'), findsOneWidget);
+      expect(find.text('₹5'), findsWidgets);
+      expect(find.text('₹235'), findsWidgets);
+      expect(find.text('Confirm COD Order (₹235)'), findsOneWidget);
 
       // 5. If store coordinates are missing & unavailable, checkout button is strictly disabled in CartTab
       storeEndpointEnabled = false;

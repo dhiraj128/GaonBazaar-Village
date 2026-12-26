@@ -256,9 +256,9 @@ async def test_concurrent_order_load_benchmarks_and_metrics():
             # 1. 100% Unique order IDs
             assert len(set(order_ids)) == batch_size, "Collision detected in generated order IDs"
 
-            # 2. Strict ₹3.00 platform fee verification across all orders
+            # 2. Default ₹5.00 platform fee verification across all orders
             for od in order_data:
-                assert od["platform_fee"] == 3.00, f"Order {od['id']} violated platform fee: {od['platform_fee']}"
+                assert od["platform_fee"] == 5.00, f"Order {od['id']} violated platform fee: {od['platform_fee']}"
 
             # Calculate metrics
             throughput = batch_size / total_elapsed

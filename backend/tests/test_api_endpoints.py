@@ -9,7 +9,7 @@ async def test_root_and_health():
         resp = await client.get("/")
         assert resp.status_code == 200
         data = resp.json()
-        assert data["platform_fee"] == 3.0
+        assert data["platform_fee"] == 5.0
         assert data["max_delivery_radius_km"] == 8.0
 
 @pytest.mark.asyncio

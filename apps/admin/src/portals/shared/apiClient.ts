@@ -16,7 +16,7 @@ export const DEFAULT_COORDS = {
 } as const;
 
 export const MAX_DELIVERY_RADIUS_KM = 8.0;
-export const PLATFORM_FEE_INR = 3;
+export const PLATFORM_FEE_INR = 5;
 export const COD_HANDLING_FEE_INR = 10;
 
 export const DEFAULT_API_BASE = 'https://gaonbazaar-village.onrender.com/api/v1';
@@ -783,15 +783,33 @@ export interface ReverseGeoResponse {
   pin_code?: string;
 }
 
+export interface AppConfig {
+  launch_offer_active: boolean;
+  launch_offer_end_date?: string | null;
+  platform_fee: number;
+  max_free_delivery_km: number;
+  first_order_free_min: number;
+  free_delivery_2km_min: number;
+  free_delivery_3km_min: number;
+  banner_badge: string;
+  banner_headline: string;
+  banner_subtext: string;
+}
+
 export interface CartPriceBreakdown {
   subtotal: number;
   delivery_fee?: number | null;
+  original_delivery_fee?: number | null;
   platform_fee: number;
   cod_fee: number;
   total_amount: number;
   is_serviceable: boolean;
   distance_km?: number | null;
   estimated_arrival_minutes?: number | null;
+  offer_tag?: string | null;
+  free_delivery_threshold?: number | null;
+  is_first_order?: boolean;
+  launch_offer_active?: boolean;
   warning?: string | null;
 }
 

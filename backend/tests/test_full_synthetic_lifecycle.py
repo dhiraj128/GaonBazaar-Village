@@ -61,7 +61,7 @@ async def test_full_synthetic_order_lifecycle():
         assert cart_sync.status_code == 200
         cart_info = cart_sync.json()
         assert cart_info["is_serviceable"] is True
-        assert cart_info["platform_fee"] == 3.0
+        assert cart_info["platform_fee"] == 5.0
 
         # 5. Place COD Order
         order_resp = await client.post("/api/v1/orders", headers=cust_headers, json={

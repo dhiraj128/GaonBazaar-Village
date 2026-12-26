@@ -22,13 +22,18 @@ class CartSyncRequest(BaseModel):
 class CartPriceBreakdown(BaseModel):
     subtotal: float
     delivery_fee: Optional[float] = None
-    platform_fee: float # ₹3.00
+    original_delivery_fee: Optional[float] = None
+    platform_fee: float # Dynamic app_config platform fee (default ₹5.00)
     cod_fee: float = 0.0
     total_amount: float
     is_serviceable: bool
     distance_km: Optional[float] = None
     estimated_arrival_minutes: Optional[int] = None
     distance_type: Optional[str] = None
+    offer_tag: Optional[str] = None
+    free_delivery_threshold: Optional[float] = None
+    is_first_order: bool = False
+    launch_offer_active: bool = False
     warning: Optional[str] = None
 
 class CreateOrderRequest(BaseModel):
@@ -98,9 +103,12 @@ class OrderResponse(BaseModel):
     status: str
     subtotal: float
     delivery_fee: float
+    original_delivery_fee: Optional[float] = None
     platform_fee: float
     cod_fee: float = 0.0
     total_amount: float
+    offer_tag: Optional[str] = None
+    free_delivery_threshold: Optional[float] = None
     payment_method: str
     payment_submethod: Optional[str] = None
     payment_status: str

@@ -41,7 +41,7 @@ async def test_full_order_and_delivery_lifecycle():
         })
         assert cart_sync.status_code == 200
         cart_data = cart_sync.json()
-        assert cart_data["platform_fee"] == 3.0
+        assert cart_data["platform_fee"] == 5.0
         assert cart_data["is_serviceable"] is True
         
         # 6. Place order
@@ -57,7 +57,7 @@ async def test_full_order_and_delivery_lifecycle():
         order_id = order["id"]
         delivery_otp = order["delivery_otp"]
         assert order["status"] == "PLACED"
-        assert order["platform_fee"] == 3.0
+        assert order["platform_fee"] == 5.0
         assert order["can_cancel"] is True
         assert order["cancel_seconds_remaining"] > 110 # Within 120s window
         

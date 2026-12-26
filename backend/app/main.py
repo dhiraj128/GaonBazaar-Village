@@ -14,8 +14,8 @@ from sqlalchemy import func, text
 from app.core.config import settings
 from app.core.ws import ws_manager
 from app.db.session import async_engine, AsyncSessionLocal
-from app.models.base import Base, User, Store, StoreProduct, GlobalCatalogItem, Category, Runner, Address, OrderMessage, Notification, MonthlyRationList, MonthlyRationItem, PayoutAccount, PartnerPayout, CodCashDeposit, PrivacyGrievance, ReturnRequest, SavedCardToken, PlatformSetting
-from app.api.v1 import auth, addresses, stores, orders, ai, admin, support, payments, notifications, ration_lists, kyc, privacy, returns
+from app.models.base import Base, User, Store, StoreProduct, GlobalCatalogItem, Category, Runner, Address, OrderMessage, Notification, MonthlyRationList, MonthlyRationItem, PayoutAccount, PartnerPayout, CodCashDeposit, PrivacyGrievance, ReturnRequest, SavedCardToken, PlatformSetting, AppConfig
+from app.api.v1 import auth, addresses, stores, orders, ai, admin, support, payments, notifications, ration_lists, kyc, privacy, returns, app_config
 from app.services.catalog_service import (
     STATIC_DIR,
     CATALOG_IMAGES_DIR,
@@ -73,6 +73,7 @@ async def _pg_schema_fast_ready() -> bool:
             AND to_regclass('public.cancellation_abuse_logs') IS NOT NULL
             AND to_regclass('public.partner_ledger_adjustments') IS NOT NULL
             AND to_regclass('public.ai_conversation_usages') IS NOT NULL
+            AND to_regclass('public.app_config') IS NOT NULL
             AND EXISTS(
                 SELECT 1 FROM information_schema.columns
                 WHERE table_schema = 'public' AND table_name = 'otp_challenges'
@@ -207,6 +208,16 @@ async def _pg_schema_fast_ready() -> bool:
                 SELECT 1 FROM information_schema.columns
                 WHERE table_schema = 'public' AND table_name = 'orders'
                   AND column_name = 'delivery_formatted_address'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'orders'
+                  AND column_name = 'original_delivery_fee'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'orders'
+                  AND column_name = 'offer_tag'
             )
             AND EXISTS(
                 SELECT 1 FROM information_schema.columns
@@ -839,6 +850,22 @@ async def init_db_and_seed(force_full: bool = False):
         f"{add_order_prefix}delivery_formatted_address TEXT;",
         f"{add_order_prefix}delivery_latitude FLOAT;",
         f"{add_order_prefix}delivery_longitude FLOAT;",
+        f"{add_order_prefix}original_delivery_fee FLOAT;",
+        f"{add_order_prefix}offer_tag VARCHAR(40);",
+        """CREATE TABLE IF NOT EXISTS app_config (
+            id INTEGER PRIMARY KEY,
+            launch_offer_active BOOLEAN NOT NULL DEFAULT TRUE,
+            launch_offer_end_date VARCHAR(64),
+            platform_fee FLOAT NOT NULL DEFAULT 5.0,
+            max_free_delivery_km FLOAT NOT NULL DEFAULT 3.0,
+            first_order_free_min FLOAT NOT NULL DEFAULT 99.0,
+            free_delivery_2km_min FLOAT NOT NULL DEFAULT 199.0,
+            free_delivery_3km_min FLOAT NOT NULL DEFAULT 299.0,
+            banner_badge VARCHAR(120) NOT NULL DEFAULT 'GRAND LAUNCH OFFER • LIMITED TIME',
+            banner_headline VARCHAR(180) NOT NULL DEFAULT 'FREE Delivery on Your 1st Order (₹99+)',
+            banner_subtext TEXT NOT NULL DEFAULT 'Plus FREE delivery on ₹199+ (within 2 km) & ₹299+ (up to 3 km) from your nearby local shops.',
+            updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );""",
         """CREATE TABLE IF NOT EXISTS platform_settings (
             key VARCHAR(64) PRIMARY KEY,
             value_json TEXT NOT NULL,
@@ -1049,6 +1076,24 @@ async def init_db_and_seed(force_full: bool = False):
                     );
                 END LOOP;
             END IF;
+
+            IF to_regclass('public.app_config') IS NOT NULL THEN
+                ALTER TABLE public.app_config ENABLE ROW LEVEL SECURITY;
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_policies
+                    WHERE schemaname = 'public' AND tablename = 'app_config'
+                      AND policyname = 'Public read app_config'
+                ) THEN
+                    CREATE POLICY "Public read app_config" ON public.app_config FOR SELECT USING (true);
+                END IF;
+                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') AND NOT EXISTS (
+                    SELECT 1 FROM pg_policies
+                    WHERE schemaname = 'public' AND tablename = 'app_config'
+                      AND policyname = 'service_role_all_app_config'
+                ) THEN
+                    CREATE POLICY "service_role_all_app_config" ON public.app_config FOR ALL TO service_role USING (true) WITH CHECK (true);
+                END IF;
+            END IF;
         END $$;
         """
         try:
@@ -1066,6 +1111,11 @@ async def init_db_and_seed(force_full: bool = False):
             if ps_row and ps_row.value_json:
                 from app.services.pricing_service import apply_persisted_platform_settings
                 apply_persisted_platform_settings(json.loads(ps_row.value_json))
+            cfg_row = (await session.execute(select(AppConfig).where(AppConfig.id == 1))).scalars().first()
+            if cfg_row is None:
+                from app.api.v1.app_config import DEFAULT_APP_CONFIG
+                session.add(AppConfig(id=1, **DEFAULT_APP_CONFIG))
+                await session.commit()
     except Exception as exc:
         logger.debug(str(exc))
 
@@ -1315,6 +1365,7 @@ app.include_router(ration_lists.router, prefix=settings.API_V1_STR)
 app.include_router(kyc.router, prefix=settings.API_V1_STR)
 app.include_router(privacy.router, prefix=settings.API_V1_STR)
 app.include_router(returns.router, prefix=settings.API_V1_STR)
+app.include_router(app_config.router, prefix=settings.API_V1_STR)
 
 @app.websocket("/ws/orders")
 @app.websocket("/ws/{client_role}")

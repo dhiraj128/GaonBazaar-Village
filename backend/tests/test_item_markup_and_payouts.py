@@ -94,15 +94,15 @@ def test_delivery_fee_tiers_and_split_untouched():
     assert calculate_platform_delivery_share(7.5) == 7.0
     assert ACTIVE_PRICING_POLICY["max_geofence_km"] == 8.0
 
-    # Fixed platform checkout fee is untouched at 3.0
-    assert ACTIVE_PRICING_POLICY["platform_fee"] == 3.0
+    # Fixed platform checkout fee is 5.0
+    assert ACTIVE_PRICING_POLICY["platform_fee"] == 5.0
 
     # Order totals calculation check (distance 2.5 km -> Tier 2: ₹20.0 delivery fee)
     totals = calculate_order_totals(subtotal=200.0, distance_km=2.5)
     assert totals["subtotal"] == 200.0
     assert totals["delivery_fee"] == 20.0
-    assert totals["platform_fee"] == 3.0
-    assert totals["total_amount"] == 223.0
+    assert totals["platform_fee"] == 5.0
+    assert totals["total_amount"] == 225.0
 
 def test_settlement_ledger_net_platform_profit_formula():
     # Test formula: Net Profit = sum(item_margin * qty) + platform_delivery_share + platform_checkout_fee

@@ -62,8 +62,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
             ? '4. प्लेटफ़ॉर्म चार्ज और दूरी के हिसाब से डिलीवरी चार्ज कितना लगता है?'
             : '4. What are the platform fee and delivery charges?',
         'a': isHi
-            ? 'हर ऑर्डर पर ₹3.00 का तय प्लेटफ़ॉर्म चार्ज लगता है। डिलीवरी चार्ज दुकान से दूरी पर तय है: 0–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35।'
-            : 'A fixed ₹3.00 platform fee applies per order. Distance-based delivery fees are: 0–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35, with zero surge pricing.',
+            ? 'हर ऑर्डर पर ₹5.00 का तय प्लेटफ़ॉर्म चार्ज लगता है। डिलीवरी चार्ज दुकान से दूरी पर तय है: 0–500 मी: ₹5 | 500 मी–1 किमी: ₹10 | 1–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35।'
+            : 'A fixed ₹5.00 platform fee applies per order. Distance-based delivery fees are: 0–500 m: ₹5 | 500 m–1 km: ₹10 | 1–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35, with zero surge pricing.',
       },
       {
         'category': 'Payments',
@@ -237,8 +237,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
                       hintText: isHi
-                          ? 'सवाल खोजें (जैसे 8 किमी, ₹3, UPI, रिफ़ंड, पिन)'
-                          : 'Search FAQs & help topics (e.g. UPI, 8 km, ₹3, refund)',
+                          ? 'सवाल खोजें (जैसे 8 किमी, ₹5, UPI, रिफ़ंड, पिन)'
+                          : 'Search FAQs & help topics (e.g. UPI, 8 km, ₹5, refund)',
                       prefixIcon: const Icon(Icons.search, size: 20),
                       suffixIcon: _searchCtrl.text.isNotEmpty
                           ? IconButton(

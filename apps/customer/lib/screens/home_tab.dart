@@ -324,6 +324,9 @@ class _HomeTabState extends State<HomeTab> {
       _networkError = false;
     }
     final state = AppStateProvider.of(context);
+    if (force || !state.launchOfferActive) {
+      state.fetchAppConfig();
+    }
     double? lat;
     double? lng;
 
@@ -906,6 +909,116 @@ class _HomeTabState extends State<HomeTab> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: rows,
+      ),
+    );
+  }
+
+  Widget _buildLaunchOfferHeroBanner(CustomerAppState state, bool isDark) {
+    final badge = state.bannerBadge.trim();
+    final headline = state.bannerHeadline.trim();
+    final subtext = state.bannerSubtext.trim();
+    if (!state.isLaunchOfferActiveNow || headline.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      child: Container(
+        key: const ValueKey('home_launch_offer_banner'),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: isDark
+                ? const [Color(0xFF0E3D26), Color(0xFF145C38)]
+                : const [Color(0xFF0D5C36), Color(0xFF17804C)],
+          ),
+          border: Border.all(
+            color: const Color(0xFFF6C453).withValues(alpha: 0.55),
+            width: 1.1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF0C5B35).withValues(alpha: isDark ? 0.28 : 0.18),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (badge.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      margin: const EdgeInsets.only(bottom: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF6C453),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        badge,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFF112A1D),
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.45,
+                        ),
+                      ),
+                    ),
+                  Text(
+                    headline,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w900,
+                      height: 1.18,
+                    ),
+                  ),
+                  if (subtext.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      subtext,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.90),
+                        fontSize: 11.2,
+                        fontWeight: FontWeight.w500,
+                        height: 1.25,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
+              ),
+              child: const Icon(
+                Icons.local_shipping_rounded,
+                color: Color(0xFFF6C453),
+                size: 24,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1630,6 +1743,12 @@ class _HomeTabState extends State<HomeTab> {
                             },
                           ),
                         ),
+                      ),
+
+                    // 4b. Backend-controlled Launch Offer Hero Banner (auto-hidden when launch_offer_active == false)
+                    if (!isFilteredMode && !_locationRequired && !_networkError && state.isLaunchOfferActiveNow)
+                      SliverToBoxAdapter(
+                        child: _buildLaunchOfferHeroBanner(state, isDark),
                       ),
 
                     // 5. One Compact Seasonal Photo Banner

@@ -1159,14 +1159,17 @@ async def create_razorpay_order(
         # Keep in local variables so no dirty DB writes are flushed before Razorpay responds.
         subtotal = sum((itm.customer_price if itm.customer_price is not None else itm.unit_price) * itm.quantity for itm in order.items) if order.items else order.subtotal
         calc_subtotal = round(subtotal, 2)
-        calc_delivery_fee = calculate_delivery_fee(dist_km)
-        calc_platform_fee = float(order.platform_fee if order.platform_fee is not None else 3.0)
+        if getattr(order, "offer_tag", None) and float(order.delivery_fee or 0.0) == 0.0:
+            calc_delivery_fee = 0.0
+        else:
+            calc_delivery_fee = calculate_delivery_fee(dist_km)
+        calc_platform_fee = float(order.platform_fee if order.platform_fee is not None else 5.0)
         calc_total_amount = round(calc_subtotal + calc_delivery_fee + calc_platform_fee, 2)
         calc_runner_payout = calculate_runner_payout(dist_km)
     else:
         calc_subtotal = round(float(order.subtotal or 0.0), 2)
         calc_delivery_fee = float(order.delivery_fee or 0.0)
-        calc_platform_fee = float(order.platform_fee if order.platform_fee is not None else 3.0)
+        calc_platform_fee = float(order.platform_fee if order.platform_fee is not None else 5.0)
         calc_total_amount = round(calc_subtotal + calc_delivery_fee + calc_platform_fee, 2)
         calc_runner_payout = order.runner_payout
 

@@ -413,8 +413,8 @@ async def test_payment_security_and_duplicate_refund_prevention():
         order = ord_res.json()
         order_id = order["id"]
 
-        # Platform fee must be strictly ₹3.00
-        assert order["platform_fee"] == 3.00
+        # Platform fee must match default ₹5.00
+        assert order["platform_fee"] == 5.00
 
         # 1. Tampered signature on verify -> 400 Bad Request
         expected_rzp_oid = order.get("razorpay_order_id") or "order_mock123"

@@ -52,6 +52,7 @@ class Endpoints {
   static String defaultAddress(String id) => '/addresses/$id/default';
   static const String checkServiceability = '/addresses/serviceability/check';
   static const String deliveryConfig = '/addresses/delivery-config';
+  static const String appConfig = '/app-config';
   static const String pilotLocalities = '/addresses/pilot-localities';
   static const String searchPlaces = '/addresses/search';
   static const String reverseGeocode = '/addresses/reverse-geocode';

@@ -200,7 +200,7 @@ class Settings(BaseSettings):
     MAX_CONFIGURABLE_DELIVERY_RADIUS_KM: float = 50.0
     BASE_DELIVERY_FEE: float = 15.0
     PER_KM_DELIVERY_FEE: float = 5.0
-    PLATFORM_FEE: float = 3.0 # Strict ₹3 platform fee
+    PLATFORM_FEE: float = 5.0 # Dynamic app_config platform fee (default ₹5)
     CUSTOMER_CANCEL_WINDOW_SECONDS: int = 120 # Strict 120-second (2-minute) cancellation
     SETTLEMENT_ELIGIBILITY_HOURS: int = 48 # Manual payouts eligible 2 days (48h) after delivery
     DEFAULT_VENDOR_COMMISSION_PCT: float = 0.0 # Strict 0% introductory rate
