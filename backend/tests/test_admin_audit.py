@@ -10,15 +10,15 @@ async def test_admin_settings_dynamic_update_and_audit():
     adm_headers = {"X-Admin-Key": settings.ADMIN_API_KEY}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         try:
-            # 1. Update settings with Admin Key
+            # 1. Update settings with Admin Key (use 7.0 so change from default 5.0 is asserted cleanly)
             update_res = await client.patch("/api/v1/admin/settings", headers=adm_headers, json={
-                "platform_fee": 5.0,
+                "platform_fee": 7.0,
                 "max_delivery_radius_km": 10.0,
                 "vendor_commission_pct": 0.0
             })
             assert update_res.status_code == 200
             data = update_res.json()
-            assert data["platform_fee"] == 5.0
+            assert data["platform_fee"] == 7.0
             assert data["max_delivery_radius_km"] == 10.0
 
             # 2. Verify audit logs record this
@@ -31,11 +31,11 @@ async def test_admin_settings_dynamic_update_and_audit():
         finally:
             # Always restore rural invariants in both memory and persisted PlatformSetting
             await client.patch("/api/v1/admin/settings", headers=adm_headers, json={
-                "platform_fee": 3.0,
+                "platform_fee": 5.0,
                 "max_delivery_radius_km": 8.0,
                 "vendor_commission_pct": 0.0,
             })
-            settings.PLATFORM_FEE = 3.0
+            settings.PLATFORM_FEE = 5.0
             settings.MAX_DELIVERY_RADIUS_KM = 8.0
             settings.DEFAULT_VENDOR_COMMISSION_PCT = 0.0
 

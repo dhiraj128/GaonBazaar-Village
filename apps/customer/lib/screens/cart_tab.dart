@@ -188,7 +188,6 @@ class _CartTabState extends State<CartTab> {
                               children: [
                                 GBProductImage(
                                   imageUrl: p.imageUrl,
-                                  category: p.category,
                                   width: 54,
                                   height: 54,
                                   borderRadius: 8,

@@ -852,7 +852,7 @@ void main() {
     }, createHttpClient: (_) => _FakeHttpClient(handler));
   });
 
-  testWidgets('PoliciesScreen renders FAQ & Terms with 15 accurate FAQs, Browse Help filter, legal docs, and no Affiliate Policy',
+  testWidgets('PoliciesScreen renders FAQ & Terms with 16 accurate FAQs, Browse Help filter, legal docs, and no Affiliate Policy',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1080, 2400);
@@ -868,7 +868,7 @@ void main() {
 
     expect(find.text('FAQ & Terms'), findsOneWidget);
     expect(find.text('Browse Help'), findsOneWidget);
-    expect(find.text('15/15'), findsOneWidget);
+    expect(find.text('16/16'), findsOneWidget);
 
     await tester.drag(find.byType(ListView).first, const Offset(0, -1400));
     await tester.pumpAndSettle();

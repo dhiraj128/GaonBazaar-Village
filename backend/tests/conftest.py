@@ -210,6 +210,12 @@ async def init_test_db():
     settings.RAZORPAY_KEY_ID = TEST_RAZORPAY_KEY_ID
     settings.RAZORPAY_KEY_SECRET = TEST_RAZORPAY_KEY_SECRET
     settings.RAZORPAY_WEBHOOK_SECRET = TEST_RAZORPAY_WEBHOOK_SECRET
+    settings.PLATFORM_FEE = 5.0
+    settings.MAX_DELIVERY_RADIUS_KM = 8.0
+    settings.DEFAULT_VENDOR_COMMISSION_PCT = 0.0
+    from app.services.pricing_service import ACTIVE_PRICING_POLICY
+    ACTIVE_PRICING_POLICY["platform_fee"] = 5.0
+    ACTIVE_PRICING_POLICY["platform_fee_paise"] = 500
     OTP_STORAGE.clear()
     from app.services.bolo_usage_service import (
         drain_bolo_background_tasks,
