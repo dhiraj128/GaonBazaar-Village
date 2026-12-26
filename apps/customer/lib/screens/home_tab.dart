@@ -9,6 +9,7 @@ import '../state/app_state.dart';
 import '../services/voice_service.dart';
 import '../services/verified_product_images.dart';
 import '../widgets/customer_catalog_helpers.dart';
+import '../widgets/service_unreachable_view.dart';
 import 'categories_tab.dart';
 import 'store_details_screen.dart';
 import 'map_picker_screen.dart';
@@ -744,37 +745,6 @@ class _HomeTabState extends State<HomeTab> {
                   ),
                 ),
               ),
-              const SizedBox(width: 2),
-              GBNotificationBell(
-                unreadCount: state.unreadNotificationCount,
-                iconColor: Colors.white,
-                onTap: () {
-                  showGBNotificationSheet(
-                    context,
-                    notifications: state.notifications.map((n) {
-                      final diff = DateTime.now().difference(n.timestamp);
-                      final timeStr = diff.inMinutes < 60
-                          ? (state.isHindi ? '${diff.inMinutes} मिनट पहले' : '${diff.inMinutes}m ago')
-                          : (state.isHindi ? '${diff.inHours} घंटे पहले' : '${diff.inHours}h ago');
-                      return GBNotificationItemData(
-                        id: n.id,
-                        title: n.title,
-                        titleHi: n.titleHi,
-                        body: n.body,
-                        bodyHi: n.bodyHi,
-                        time: timeStr,
-                        isRead: n.isRead,
-                        type: n.type,
-                        referenceType: n.referenceType,
-                        referenceId: n.referenceId,
-                      );
-                    }).toList(),
-                    onMarkAllRead: state.markAllNotificationsRead,
-                    onTapNotification: (item) => state.markNotificationRead(item.id),
-                    isHindi: state.isHindi,
-                  );
-                },
-              ),
             ],
           ),
         ),
@@ -1468,6 +1438,9 @@ class _HomeTabState extends State<HomeTab> {
     final headerGradTop = isDark ? GBColors.surfaceDark : CustomerPalette.homeHeaderTop;
     final headerGradBottom = isDark ? GBColors.surfaceDark : CustomerPalette.homeHeaderBottom;
 
+    final bool isServiceUnreachable =
+        !_isLoading && !_locationRequired && !_networkError && _stores.isEmpty;
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
@@ -1478,7 +1451,7 @@ class _HomeTabState extends State<HomeTab> {
         backgroundColor: pageBg,
         body: Column(
           children: [
-            // 1. Pinned Deep-Green Top Brand Header (Official Logo + Brand + Language + Bell)
+            // 1. Pinned Deep-Green Top Brand Header (Simple Branding + Language Toggle, NO Bell Icon)
             _buildPinnedBrandHeader(state, isHindi, isDark),
             Expanded(
               child: RefreshIndicator(
@@ -1487,7 +1460,8 @@ class _HomeTabState extends State<HomeTab> {
                 child: CustomScrollView(
                   slivers: [
                     // 2 & 3. Delivery Location Row + Search Bar inside Deep-Green Hero Band
-                    SliverToBoxAdapter(
+                    if (!isServiceUnreachable)
+                      SliverToBoxAdapter(
                       child: Container(
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
@@ -1640,7 +1614,8 @@ class _HomeTabState extends State<HomeTab> {
                     ),
 
                     // 4. Compact Horizontal Quick-Filter Capsule Category Strip (Starts with All)
-                    SliverToBoxAdapter(
+                    if (!isServiceUnreachable)
+                      SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.only(top: 10, bottom: 6),
                         child: SizedBox(
@@ -1746,13 +1721,13 @@ class _HomeTabState extends State<HomeTab> {
                       ),
 
                     // 4b. Backend-controlled Launch Offer Hero Banner (auto-hidden when launch_offer_active == false)
-                    if (!isFilteredMode && !_locationRequired && !_networkError && state.isLaunchOfferActiveNow)
+                    if (!isFilteredMode && !isServiceUnreachable && !_locationRequired && !_networkError && state.isLaunchOfferActiveNow)
                       SliverToBoxAdapter(
                         child: _buildLaunchOfferHeroBanner(state, isDark),
                       ),
 
                     // 5. One Compact Seasonal Photo Banner
-                    if (!isFilteredMode && !_locationRequired && !_networkError)
+                    if (!isFilteredMode && !isServiceUnreachable && !_locationRequired && !_networkError)
                       SliverToBoxAdapter(
                         child: _buildCompactSeasonalBanner(isHindi, isDark, availableStores),
                       ),
@@ -1791,20 +1766,13 @@ class _HomeTabState extends State<HomeTab> {
                           ),
                         ),
                       )
-                    else if (!_isLoading && _stores.isEmpty)
+                    else if (isServiceUnreachable)
                       SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: GBEmptyState(
-                            title: loc.isHindi
-                                ? 'इस स्थान पर अभी कोई दुकान डिलीवरी नहीं कर रही है'
-                                : 'No stores currently delivering to this location',
-                            message: loc.isHindi
-                                ? 'आपके चुने गए पते पर अभी कोई ऑनलाइन स्वीकृत दुकान उपलब्ध नहीं मिली। आप दूसरा पता चुन सकते हैं।'
-                                : 'No approved online stores are currently delivering to your selected address. Try choosing another address or pull to refresh.',
-                            actionLabel: loc.isHindi ? 'पता बदलें' : 'Change Location',
-                            onAction: _openMapPickerAndReload,
-                          ),
+                        child: ServiceUnreachableView(
+                          locationKey: state.hasConfirmedAddress
+                              ? '${state.selectedAddress.latitude.toStringAsFixed(4)},${state.selectedAddress.longitude.toStringAsFixed(4)}'
+                              : 'current_pin',
+                          onChangeAddress: _openMapPickerAndReload,
                         ),
                       )
                     else ...[

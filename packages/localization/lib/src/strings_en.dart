@@ -610,4 +610,15 @@ const Map<String, String> stringsEn = {
   'vendor_search_catalog_by_name': 'Search by Name',
   'vendor_pack_size_label': 'Pack Size',
   'vendor_catalog_queued_hint': 'Submitted to catalog review for future scans.',
+
+  // Service Unreachable Empty State
+  'service_unreachable_welcome': 'Thank You for Downloading Apna GaonBazaar! 🙏 • हमारा ऐप डाउनलोड करने के लिए धन्यवाद!',
+  'service_unreachable_sign': 'Coming Soon\nजल्द आ रहे हैं!',
+  'service_unreachable_badge': 'Service Unreachable • सेवा अभी उपलब्ध नहीं',
+  'service_unreachable_body': 'We don\'t have partner local shops in your area yet, so delivery isn\'t available at this pin right now. We\'re expanding fast and working hard to reach your area soon!\n\nआपके क्षेत्र में अभी हमारे पार्टनर लोकल स्टोर उपलब्ध नहीं हैं, इसलिए इस पते पर डिलीवरी अभी शुरू नहीं हुई है। हम तेज़ी से विस्तार कर रहे हैं और जल्द ही आपके इलाके में पहुँचेंगे!',
+  'service_unreachable_change_address': 'Change Address / पता बदलें',
+  'service_unreachable_notify_me': 'Notify Me When We Launch Here / शुरू होने पर सूचित करें',
+  'service_unreachable_notified': 'Request Saved • हम शुरू होते ही सूचित करेंगे',
+  'service_unreachable_notify_toast': 'We\'ll notify you when Apna GaonBazaar launches in your area! • शुरू होते ही आपको सूचित करेंगे!',
+  'service_unreachable_footnote': 'Expanding rapidly across rural and local markets. / स्थानीय बाज़ारों में तेज़ी से विस्तार जारी।',
 };
