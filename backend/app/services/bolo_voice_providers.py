@@ -54,13 +54,13 @@ def resolve_sarvam_speaker(
     norm_gender = "male" if (gender or "").strip().lower() == "male" else "female"
     lang_low = (language or "").strip().lower()
     if force_language:
-        use_hi = lang_low.startswith("hi") or lang_low == "hinglish"
-    elif lang_low in ("hi", "hi-in", "hinglish") or lang_low.startswith("hi"):
+        use_hi = lang_low.startswith("hi") or lang_low in ("hinglish", "bhojpuri")
+    elif lang_low in ("hi", "hi-in", "hinglish", "bhojpuri") or lang_low.startswith("hi"):
         use_hi = True
     elif lang_low in ("en", "en-in") and not re.search(r"[\u0900-\u097f]", text or ""):
-        use_hi = detect_turn_language(text or "", "en") in ("hi", "hinglish")
+        use_hi = detect_turn_language(text or "", "en") in ("hi", "hinglish", "bhojpuri")
     else:
-        use_hi = detect_turn_language(text or "", "hi" if lang_low != "en" else "en") in ("hi", "hinglish")
+        use_hi = detect_turn_language(text or "", "hi" if lang_low != "en" else "en") in ("hi", "hinglish", "bhojpuri")
 
     if use_hi:
         if norm_gender == "male":
@@ -288,7 +288,7 @@ def resolve_edge_tts_voice(gender: str, language: str = "en", text: str = "") ->
     norm_gender = "male" if (gender or "").strip().lower() == "male" else "female"
     has_devanagari = bool(re.search(r"[\u0900-\u097f]", text or ""))
     lang_low = (language or "").strip().lower()
-    norm_lang = "hi" if (has_devanagari or lang_low.startswith("hi")) else "en"
+    norm_lang = "hi" if (has_devanagari or lang_low.startswith("hi") or lang_low in ("hinglish", "bhojpuri")) else "en"
     return EDGE_TTS_VOICE_MAP[(norm_lang, norm_gender)]
 
 
@@ -544,6 +544,8 @@ def build_product_cards_reply(
 ) -> str:
     """Concise 1-2 sentence spoken response grounded strictly in real catalog cards."""
     if not products:
+        if lang == "bhojpuri":
+            return f"अभी लगे के दुकान में '{query}' उपलब्ध नइखे। कवनो आउर सामान देखे के हो त बताईं।"
         if lang == "hi":
             return f"अभी पास की दुकानों में '{query}' उपलब्ध नहीं मिला। कोई और चीज़ देखनी हो तो बताइए।"
         if lang == "hinglish":
@@ -551,18 +553,24 @@ def build_product_cards_reply(
         return f"I couldn't find '{query}' at nearby stores right now. Want to try another item?"
 
     top = products[0]
-    name = str((top.get("name_hi") if lang == "hi" else top.get("name_en")) or top.get("name_en") or "item").strip()
+    name = str((top.get("name_hi") if lang in ("hi", "bhojpuri") else top.get("name_en")) or top.get("name_en") or "item").strip()
     unit = str(top.get("unit") or "").strip()
     price = top.get("price")
     price_txt = f"₹{float(price):.0f}" if price is not None else ""
     unit_price = f"{unit}, {price_txt}".strip(", ")
     if len(products) == 1:
+        if lang == "bhojpuri":
+            return sanitize_spoken_reply(f"{name} ({unit_price}) उपलब्ध बा। का एकरा के कार्ट में जोड़ दीं?")
         if lang == "hi":
             return sanitize_spoken_reply(f"{name} ({unit_price}) उपलब्ध है। क्या इसे कार्ट में जोड़ दूँ?")
         if lang == "hinglish":
             return sanitize_spoken_reply(f"{name} ({unit_price}) mil raha hai. Kya ise cart mein add kar doon?")
         return sanitize_spoken_reply(f"I found {name} ({unit_price}). Would you like me to add it to your cart?")
 
+    if lang == "bhojpuri":
+        return sanitize_spoken_reply(
+            f"{len(products)} गो विकल्प मिलल बा, जइसे {name} ({unit_price})। कवन साइज या पैक चाहीं?"
+        )
     if lang == "hi":
         return sanitize_spoken_reply(
             f"{len(products)} विकल्प मिले हैं, जैसे {name} ({unit_price})। कौन-सा साइज या पैक चाहिए?"

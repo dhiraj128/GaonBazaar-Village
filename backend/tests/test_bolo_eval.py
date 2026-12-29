@@ -222,7 +222,11 @@ async def test_bolo_35_case_eval_suite(monkeypatch):
             fact_en = info["facts"][0]["en"] if info.get("facts") else ""
             check(idx, label, info.get("found") is True and needle in fact_en, fact_en[:70])
 
-        check(19, "KB: OTP login & DPDP privacy", "2Factor.in" in get_platform_info("login_privacy_deletion")["facts"][0]["en"])
+        check(
+            19,
+            "KB: OTP login & DPDP privacy (no internal SMS vendor leak)",
+            (lambda txt: "SMS OTP" in txt and "2Factor" not in txt)(get_platform_info("login_privacy_deletion")["facts"][0]["en"]),
+        )
         check(20, "KB: 21 live Supabase categories loaded", len(get_platform_categories()) == 21 and len(get_missing_policy_notes()) >= 4, f"cats={len(get_platform_categories())}")
 
         # --- 21-26. Strict off-topic refusals (6+ cases) ---

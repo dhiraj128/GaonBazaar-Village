@@ -1,6 +1,6 @@
 {
-  "version": "2026-12-21",
-  "source": "Verified strictly from GaonBazaar-Village repository policies, backend config, and live Supabase store_products categories.",
+  "version": "2026-12-29",
+  "source": "Verified strictly from GaonBazaar-Village repository policies, backend config, app_config Grand Launch Offer, live Supabase store_products categories, and customer-support intent patterns distilled from the provided E-commerce FAQ intents JSON and Amazon India Customer Support Policy KB (excluding non-applicable Prime/Kindle/Streaming/US-only policies).",
   "brand": {
     "name": "Apna GaonBazaar",
     "name_hi": "अपना गाँवबाज़ार",
@@ -17,11 +17,84 @@
   "missing_policies_not_in_repo": [
     "Store operating / opening / closing hours and night order cutoff",
     "Customer support phone / WhatsApp helpline number (only emails + in-app Support Chat exist)",
-    "Fixed minimum order value or free-delivery threshold (dynamically configurable in Admin)",
+    "Fixed end date for the Grand Launch Offer (dynamically toggled ON/OFF via app_config)",
     "Exact street address of the Minapur/Muzaffarpur rural hub and COD deposit clock cutoff",
     "Guaranteed contractual customer delivery SLA or late-delivery compensation rule",
-    "Promo codes, coupons, referral bonuses, or loyalty rewards program"
+    "Promo codes, coupons, gift cards, referral bonuses, price matching, international shipping, or loyalty rewards program"
   ],
+  "support_patterns": {
+    "clarification_guides": {
+      "clothing_footwear": "Ask 1-2 short questions max: audience (Men/Women/Kids), size, or color preference.",
+      "grocery_daily_needs": "Ask 1-2 short questions max ONLY if multiple options exist: quantity/pack size or brand preference.",
+      "direct_faq_or_order": "Answer immediately and concisely with ZERO unnecessary clarifying questions."
+    },
+    "conversational_buffers": {
+      "en": [
+        "One moment, let me check that for you.",
+        "Sure, checking that right now."
+      ],
+      "hi": [
+        "एक मिनट रुकिए, मैं चेक करके बताता हूँ।",
+        "जी, मैं अभी देख रहा हूँ।"
+      ],
+      "hinglish": [
+        "Ek minute rukiye, main check karke batata hoon.",
+        "Ji, main abhi dekh raha hoon."
+      ],
+      "bhojpuri": [
+        "एगो मिनट रुकीं, हम अभी देख के बतावत बानी।",
+        "जी, हम अभी जाँचत बानी।"
+      ]
+    },
+    "unclear_recovery": {
+      "attempt_1": {
+        "en": "Sorry, I didn't catch that clearly. Are you asking about an order, delivery charges, or looking for a product?",
+        "hi": "माफ़ कीजिएगा, मुझे पूरी बात साफ़ समझ नहीं आई। क्या आप अपने ऑर्डर के बारे में पूछ रहे हैं, डिलीवरी चार्ज, या कोई सामान देखना चाहते हैं?",
+        "hinglish": "Maaf kijiyega, mujhe poori baat saaf samajh nahi aayi. Kya aap apne order ke baare mein pooch rahe hain, ya koi naya samaan dekhna chahte hain?",
+        "bhojpuri": "माफ़ करब, हमरा बात साफ़ समझ ना आइल। का रउआ अपना ऑर्डर के बारे में पूछत बानी, डिलीवरी चार्ज, या कवनो सामान देखे के बा?"
+      },
+      "attempt_2_escalate": {
+        "en": "I'm still not sure I understood. Please open Account -> Help & Support -> Support Chat or email contact@apnagaonbazaar.in so our team can help you directly.",
+        "hi": "अभी भी पूरी बात साफ़ नहीं हुई। सीधी मदद के लिए कृपया Account -> Help & Support -> Support Chat खोलें या contact@apnagaonbazaar.in पर लिखें।",
+        "hinglish": "Abhi bhi poori baat clear nahi hui. Seedhi madad ke liye Account -> Help & Support -> Support Chat kholein ya contact@apnagaonbazaar.in par email karein.",
+        "bhojpuri": "अबहियो बात पूरा साफ़ ना भइल। सीधी मदद खातिर Account -> Help & Support -> Support Chat खोलीं भा contact@apnagaonbazaar.in पर लिख दीं।"
+      }
+    },
+    "missing_detail_fallback": {
+      "en": "I don't have the exact detail on this right now, let me connect you with our support team via Account -> Help & Support -> Support Chat.",
+      "hi": "अभी इसकी पक्की जानकारी मेरे पास नहीं है, आप Account -> Help & Support -> Support Chat से हमारी सपोर्ट टीम से बात कर सकते हैं।",
+      "hinglish": "Abhi iski pakki jaankari mere paas nahi hai, main aapki baat Support Chat ke zariye support team se kara sakta hoon.",
+      "bhojpuri": "अभी एकर पक्का जानकारी हमरा लगे नइखे, रउआ Account -> Help & Support -> Support Chat से हमनी के सपोर्ट टीम से बात कर सकत बानी।"
+    },
+    "distilled_dataset_intents": [
+      "create_account",
+      "payment_methods",
+      "upi_debited_unconfirmed",
+      "upi_auto_reversal",
+      "track_order",
+      "order_status",
+      "order_history",
+      "return_policy",
+      "exchange_item",
+      "cancel_order",
+      "address_change",
+      "delivery_window",
+      "delivery_pin_security",
+      "doorstep_refusal",
+      "missing_contents",
+      "incorrect_item",
+      "damaged_item",
+      "spoiled_items",
+      "photo_evidence",
+      "brand_warranty",
+      "customer_support",
+      "agent_escalation",
+      "product_availability",
+      "discounts_and_offers",
+      "service_area_location",
+      "unsupported_features"
+    ]
+  },
   "live_supabase_categories": [
     {"id": "Grocery", "label_en": "Grocery & Essentials", "label_hi": "किराना व ज़रूरी सामान"},
     {"id": "Vegetables", "label_en": "Vegetables", "label_hi": "सब्ज़ियाँ"},
@@ -48,16 +121,16 @@
   "topics": [
     {
       "id": "overview",
-      "aliases": ["about", "what_is", "intro", "mission", "platform", "apna_gaonbazaar"],
+      "aliases": ["about", "what_is", "intro", "mission", "platform", "apna_gaonbazaar", "about_us"],
       "title": "About Apna GaonBazaar",
       "keywords": [
         "gaonbazaar", "apna", "purpose", "mission", "benefit", "benefits",
         "marketplace", "village", "rural", "website", "portal", "apnagaonbazaar",
         "about apna gaonbazaar", "what is apna gaonbazaar", "kya hai", "kaise kaam",
-        "अपना गाँवबाज़ार", "गाँवबाज़ार", "गांवबाजार", "अपना गांव बाजार"
+        "तीन ऐप", "ecosystem", "three apps", "अपना गाँवबाज़ार", "गाँवबाज़ार", "गांवबाजार", "अपना गांव बाजार"
       ],
-      "fact_en": "Apna GaonBazaar (apnagaonbazaar.in) is a rural hyperlocal marketplace connecting village customers with approved local shops (Gaon Dukaan) and local delivery partners (Gaon Mitra) across Minapur Block, Muzaffarpur, Bihar - 843128.",
-      "fact_hi": "अपना गाँवबाज़ार (apnagaonbazaar.in) आपके पास की सत्यापित स्थानीय दुकानों (Gaon Dukaan) और delivery partners (Gaon Mitra) को जोड़कर घर तक सामान पहुँचाता है।"
+      "fact_en": "Apna GaonBazaar (apnagaonbazaar.in) is a hyperlocal marketplace connecting rural and semi-urban customers (starting with Muzaffarpur and nearby areas in Bihar) via three apps: Customer App, Gaon Dukaan (local Kirana/store partners), and Gaon Mitra (local delivery riders).",
+      "fact_hi": "अपना गाँवबाज़ार (apnagaonbazaar.in) मुज़फ़्फ़रपुर और आसपास के क्षेत्रों के लिए एक हाइपरलोकल मार्केटप्लेस है, जो तीन ऐप से चलता है: Customer App, Gaon Dukaan (स्थानीय दुकानें), और Gaon Mitra (डिलीवरी पार्टनर)।"
     },
     {
       "id": "gaon_dukaan",
@@ -80,8 +153,8 @@
         "earnings", "share", "80%", "cod deposit", "hub", "job", "join", "register", "vehicle",
         "डिलीवरी पार्टनर", "गाँव मित्र", "राइडर", "रनर", "कमाई", "जुड़ें", "जॉइन"
       ],
-      "fact_en": "Local delivery partners join via Gaon Mitra (mitra.apnagaonbazaar.in) after 18+ Aadhaar Secure QR KYC and Super Admin approval. Runners earn 80% of the delivery fee (₹12/₹16/₹20/₹28 across 0-8 km) with 0% Razorpay fee deduction and T+2 (48h) payout; COD cash is deposited at the rural hub at shift end.",
-      "fact_hi": "Delivery partners Gaon Mitra ऐप से जुड़ते हैं (18+ Aadhaar Secure QR KYC और Admin approval ज़रूरी है)। उन्हें delivery fee का पूरा 80% (₹12/₹16/₹20/₹28) बिना किसी gateway कटौती के मिलता है।"
+      "fact_en": "Local delivery partners join via Gaon Mitra (mitra.apnagaonbazaar.in) after 18+ Aadhaar Secure QR KYC and Super Admin approval. Runners earn 80% of the delivery fee with 0% Razorpay fee deduction and T+2 (48h) payout; COD cash is deposited at the hub at shift end.",
+      "fact_hi": "Delivery partners Gaon Mitra ऐप से जुड़ते हैं (18+ Aadhaar Secure QR KYC और Admin approval ज़रूरी है)। उन्हें delivery fee का पूरा 80% बिना किसी gateway कटौती के T+2 में मिलता है।"
     },
     {
       "id": "categories",
@@ -98,94 +171,144 @@
     },
     {
       "id": "delivery_area_fees",
-      "aliases": ["delivery", "fees", "charges", "radius", "pricing", "shipping"],
+      "aliases": ["delivery", "fees", "charges", "radius", "pricing", "shipping", "shipping_info"],
       "title": "Delivery Area, Radius & Fee Schedule",
       "keywords": [
         "delivery", "radius", "area", "km", "distance", "charge", "charges", "fee", "fees", "tier", "tiers",
         "platform fee", "cod fee", "handling", "serviceable", "address", "location", "minapur", "muzaffarpur",
-        "डिलीवरी", "चार्ज", "फीस", "शुल्क", "किमी", "दूरी", "एरिया", "कितना"
+        "डिलीवरी", "चार्ज", "फीस", "शुल्क", "किमी", "दूरी", "एरिया", "कितना", "केतना", "delivery fee"
       ],
-      "fact_en": "Active stores deliver within an 8.0 km Haversine radius of their shop pin. Every order has a fixed ₹3.00 platform fee and distance-tiered delivery fee: 0-500 m ₹5, 500 m-1 km ₹10, 1-2 km ₹15, 2-4 km ₹20, 4-6 km ₹25, 6-8 km ₹35. Online orders have ₹0 handling fee; COD adds ₹10.00 handling fee.",
-      "fact_hi": "हर खुली दुकान 8 km के दायरे में delivery करती है। तय platform fee ₹3 है, delivery fee दूरी अनुसार ₹5 (0-500 m), ₹10 (500 m-1 km), ₹15 (1-2 km), ₹20 (2-4 km), ₹25 (4-6 km), ₹35 (6-8 km) है, और ₹10 handling fee सिर्फ COD पर लगती है।"
+      "fact_en": "Active stores deliver within an 8.0 km radius of their shop pin. Every order has a ₹5.00 platform fee and standard distance-tiered delivery fee: 0-500 m ₹5, 500 m-1 km ₹10, 1-2 km ₹15, 2-4 km ₹20, 4-6 km ₹25, 6-8 km ₹35. Online orders have ₹0 handling fee; COD adds ₹10.00 handling fee. Grand Launch Offer (when active) waives delivery up to 3 km on qualifying orders.",
+      "fact_hi": "हर खुली दुकान 8 km के दायरे में delivery करती है। तय platform fee ₹5 है, और delivery fee दूरी के हिसाब से ₹5 (0-500 m), ₹10 (500 m-1 km), ₹15 (1-2 km), ₹20 (2-4 km), ₹25 (4-6 km), ₹35 (6-8 km) है। Online पर ₹0 और COD पर ₹10 handling fee लगती है। Grand Launch Offer चालू रहने पर तय ऑर्डर (₹99+/₹199+/₹299+) पर 3 km तक FREE delivery मिलती है।"
+    },
+    {
+      "id": "launch_offer",
+      "aliases": ["offer", "offers", "discount", "discounts", "discounts_and_offers", "free_delivery", "grand_launch_offer"],
+      "title": "Grand Launch Offer (Limited-Time Free Delivery)",
+      "keywords": [
+        "launch offer", "grand launch", "free delivery", "offer", "discount", "99", "199", "299",
+        "first order", "1st order", "coupon", "promo", "फ्री डिलीवरी", "लॉन्च ऑफर", "ऑफर", "छूट"
+      ],
+      "fact_en": "When the limited-time Grand Launch Offer is active in the app: 1st completed order of ₹99+ (within 3 km) gets FREE delivery (cancelled/failed orders don't consume it); repeat orders get FREE delivery on ₹199+ (within 2 km) and ₹299+ (2-3 km). Exact eligibility shows live in Cart/Checkout. Separate promo codes or coupons are not currently available.",
+      "fact_hi": "Grand Launch Offer (जब ऐप में चालू हो): पहले पूरे ऑर्डर (₹99+, 3 km तक) पर FREE delivery मिलती है (कैंसिल/फेल ऑर्डर गिना नहीं जाता)। इसके बाद ₹199+ (2 km तक) और ₹299+ (2-3 km) पर FREE delivery है। लाइव छूट Cart में दिखती है; अलग से promo code/coupon अभी उपलब्ध नहीं है।"
+    },
+    {
+      "id": "service_area_location",
+      "aliases": ["serviceability", "unserviceable", "coverage", "pin_check", "not_available_here"],
+      "title": "Location & Service Availability",
+      "keywords": [
+        "serviceable", "not available", "unreachable", "my area", "pin", "pincode", "outside", "coverage",
+        "location", "gps", "change location", "notify me", "सेवा उपलब्ध", "मेरे इलाके", "पिन", "कब शुरू"
+      ],
+      "fact_en": "Delivery depends on whether your pinned location falls inside an active partner shop's radius (up to 8 km). If no partner shops serve your pin yet, the app shows Service Unreachable — you can pick another nearby pin or tap Notify Me When We Launch Here.",
+      "fact_hi": "डिलीवरी इस बात पर निर्भर करती है कि आपका चुना गया पिन किसी खुली पार्टनर दुकान के 8 km दायरे में है या नहीं। अभी दुकान न हो तो Service Unreachable दिखता है — वहाँ से दूसरा पिन चुनें या Notify Me दबाएँ।"
     },
     {
       "id": "ordering_cart",
-      "aliases": ["order_flow", "cart", "how_to_order", "checkout"],
-      "title": "How Ordering & Cart Work",
+      "aliases": ["order_flow", "cart", "how_to_order", "checkout", "place_order", "in_app_navigation"],
+      "title": "How Ordering, Cart & App Navigation Work",
       "keywords": [
         "how to order", "order kaise", "add to cart", "cart", "checkout", "buy", "purchase", "address",
-        "saved address", "variant", "size", "snapshot", "ऑर्डर कैसे", "कार्ट", "खरीद", "चेकआउट"
+        "saved address", "variant", "size", "snapshot", "navigation", "tab", "tabs", "home", "categories",
+        "ऑर्डर कैसे", "कार्ट", "खरीद", "चेकआउट", "ऐप कैसे चलाएँ"
       ],
-      "fact_en": "Confirm your delivery pin, browse nearby approved stores or ask Bolo to find items and add them to Cart, then open Cart/Checkout to verify live totals and confirm payment yourself. Every order saves a frozen address snapshot.",
-      "fact_hi": "अपना delivery pin चुनकर सामान cart में जोड़ें (खुद या Bolo से कहकर), फिर Cart में जाकर total जाँचकर खुद order confirm और payment करें।"
+      "fact_en": "Browse via Home or Search/Categories, pick your item/variant, tap Add to Cart (or ask Bolo to add it), then open the Cart tab to check live totals, delivery address, and offers before confirming payment yourself. Manage orders in Account -> My Orders (Track Order) and addresses in Profile/Address. Bolo cannot place final orders or confirm COD/online payments for you.",
+      "fact_hi": "Home या Search/Categories से सामान चुनकर Add to Cart दबाएँ (या Bolo से जुड़वाएँ), फिर Cart tab में total, पता और offer देखकर खुद Checkout व payment करें। ऑर्डर Account -> My Orders में और पते Profile/Address में मिलते हैं। Bolo खुद final order या payment confirm नहीं करता।"
     },
     {
       "id": "tracking",
-      "aliases": ["order_tracking", "track", "delivery_pin", "chat", "call"],
-      "title": "Live Order Tracking & Delivery PIN",
+      "aliases": ["order_tracking", "track", "delivery_pin", "delivery_pin_security", "chat", "call", "order_status", "order_history"],
+      "title": "Live Order Tracking, Secret Delivery PIN & History",
       "keywords": [
-        "track", "tracking", "status", "live map", "eta", "route", "pin", "delivery pin", "handover",
-        "chat", "call", "contact rider", "my orders", "ट्रैक", "ट्रैकिंग", "लोकेशन", "कब आएगा", "पिन"
+        "track", "tracking", "status", "live map", "eta", "route", "pin", "delivery pin", "handover", "otp",
+        "secret otp", "delivery otp", "chat", "call", "contact rider", "my orders", "history", "past orders",
+        "ट्रैक", "ट्रैकिंग", "लोकेशन", "कब आएगा", "पिन", "डिलीवरी ओटीपी", "पुराने ऑर्डर"
       ],
-      "fact_en": "Track active orders in Account -> My Orders with live map route, distance/ETA, in-app Chat (with location sharing), Call, and your 4-digit delivery confirmation PIN. Vendor phone numbers stay private from customers.",
-      "fact_hi": "Account -> My Orders में आप live map route, ETA, Chat, Call और अपना 4-digit delivery PIN देख सकते हैं।"
+      "fact_en": "Open Account -> My Orders to view order history, live map route, ETA, in-app Chat/Call with your assigned rider, and your secret 4-digit delivery confirmation PIN. Share the delivery PIN only when the rider physically hands over your order. Vendor phone numbers remain private.",
+      "fact_hi": "Account -> My Orders में आप पुराने ऑर्डर, live map route, ETA, राइडर से Chat/Call और अपना गुप्त 4-digit delivery PIN देख सकते हैं। यह PIN तभी दें जब सामान हाथ में मिल जाए। दुकानदार का फोन नंबर निजी रहता है।"
     },
     {
       "id": "payments",
-      "aliases": ["payment", "upi", "cards", "netbanking", "emi", "cod", "razorpay"],
+      "aliases": ["payment", "payment_methods", "upi", "cards", "netbanking", "emi", "cod", "razorpay", "payment_security"],
       "title": "Payment Methods & Security",
       "keywords": [
         "pay", "payment", "upi", "gpay", "google pay", "phonepe", "paytm", "bhim", "card", "debit",
         "credit", "netbanking", "net banking", "emi", "cod", "cash on delivery", "razorpay", "saved card",
-        "coft", "पेमेंट", "भुगतान", "पैसा", "कार्ड", "नकद", "कैश"
+        "coft", "safe", "secure", "पेमेंट", "भुगतान", "पैसा", "कार्ड", "नकद", "कैश", "सुरक्षित"
       ],
-      "fact_en": "Supported modes: UPI (GPay, PhonePe, Paytm, BHIM, UPI ID via Razorpay, ₹0 handling fee), Debit/Credit Cards, Net Banking, eligible EMI (where active in Razorpay), and Cash on Delivery (₹10 handling fee). Raw card numbers, CVVs, and UPI PINs are never stored; saved cards stay gated on RBI COFT activation.",
-      "fact_hi": "आप UPI (GPay, PhonePe, Paytm, BHIM — ₹0 fee), Card, Net Banking, योग्य EMI और COD (₹10 handling fee) से payment कर सकते हैं। हम card number, CVV या UPI PIN कभी save नहीं करते।"
+      "fact_en": "Supported modes shown at checkout: UPI (GPay, PhonePe, Paytm, BHIM via Razorpay, ₹0 handling fee), Debit/Credit Cards, Net Banking, eligible EMI (where active), and Cash on Delivery (₹10 handling fee). Raw card numbers, CVVs, and UPI PINs are never stored. PayPal, foreign BNPL wallets, and gift cards are not supported.",
+      "fact_hi": "Checkout पर उपलब्ध विकल्प: UPI (GPay, PhonePe, Paytm, BHIM — Razorpay द्वारा, ₹0 fee), Debit/Credit Card, Net Banking, योग्य EMI और Cash on Delivery (₹10 handling fee)। Card number, CVV या UPI PIN कभी save नहीं होता।"
+    },
+    {
+      "id": "upi_debited_unconfirmed",
+      "aliases": ["payment_failed", "money_deducted", "upi_auto_reversal", "billing_issues", "paisa_kat_gaya"],
+      "title": "UPI Debited / Payment Pending or Failed",
+      "keywords": [
+        "debited", "deducted", "cut", "kat gaya", "paisa kat", "paise kat", "payment failed", "pending payment",
+        "order not confirmed", "auto reversal", "t+5", "billing", "double charged", "पैसा कट", "पैसे कट", "पेमेंट फेल"
+      ],
+      "fact_en": "If money was debited but your order is not confirmed, first check Account -> My Orders to see if it shows pending, failed, or paid. Under RBI guidelines for failed unconfirmed UPI merchant payments, banks typically auto-reverse within up to T+5 banking days (not a universal T+2 rule). Do not pay twice until status settles; for help, open Support Chat or email contact@apnagaonbazaar.in with your payment ID.",
+      "fact_hi": "अगर पैसे कट गए लेकिन ऑर्डर कन्फर्म नहीं हुआ, तो पहले Account -> My Orders में payment status देखें। विफल/अनकन्फर्म UPI पेमेंट के लिए RBI नियम अनुसार बैंक आमतौर पर T+5 कार्यदिवस तक auto-reversal करते हैं। तुरंत दोबारा पेमेंट न करें; मदद के लिए Support Chat या contact@apnagaonbazaar.in पर payment ID भेजें।"
     },
     {
       "id": "cancellations",
-      "aliases": ["cancel", "cancellation", "120s", "2min", "fair_use", "strike"],
-      "title": "120-Second Cancellation & Fair-Use Policy",
+      "aliases": ["cancel", "cancellation", "cancel_order", "120s", "2min", "fair_use", "strike", "address_change", "change_shipping_address"],
+      "title": "120-Second Cancellation, Address Lock & Fair-Use Policy",
       "keywords": [
         "cancel", "cancellation", "120", "120s", "2 minute", "2 min", "strike", "strikes", "penalty",
-        "fine", "cod block", "radd", "कैंसिल", "रद्द", "मिनट", "पेनल्टी", "जुर्माना"
+        "fine", "cod block", "radd", "change address", "modify order", "update address", "after order",
+        "कैंसिल", "रद्द", "मिनट", "पेनल्टी", "जुर्माना", "पता बदल"
       ],
-      "fact_en": "Self-cancel free of charge within the 120-second (2-minute) window in PLACED/CONFIRMED state with zero strike and 100% online refund. Repeated post-120s abusive cancels trigger 3 progressive strikes (1: 30-day warning, 2: COD paused while online stays active, 3: temporary review); zero monetary fine, and strikes reset on a delivered order.",
-      "fact_hi": "Order देने के 120 seconds (2 मिनट) के अंदर ₹0 charge पर cancel कर सकते हैं। बार-बार late cancel पर 3-step नियम है (warning -> COD रोक -> review), पर कोई नकद जुर्माना नहीं लगता।"
+      "fact_en": "Self-cancel free of charge within the 120-second (2-minute) window in PLACED/CONFIRMED state with zero strike and 100% online refund. Once placed, the delivery address snapshot is locked — to change it, cancel within 120s and reorder, or contact Support Chat immediately. Repeated post-120s abusive cancels trigger 3 progressive strikes (1: warning, 2: COD paused, 3: temporary review); no monetary fine.",
+      "fact_hi": "Order देने के 120 seconds (2 मिनट) के अंदर ₹0 charge पर cancel कर सकते हैं। Order के बाद डिलीवरी पता लॉक हो जाता है — बदलने के लिए 120s में cancel कर दोबारा order करें या Support Chat पर संपर्क करें। बार-बार late cancel पर 3-step नियम है (warning -> COD रोक -> review), कोई नकद जुर्माना नहीं।"
     },
     {
       "id": "returns_refunds",
-      "aliases": ["return", "returns", "exchange", "refund", "refunds", "damage", "missing", "wrong", "claim"],
-      "title": "Category Returns, Damage Claims & Refunds",
+      "aliases": ["return", "returns", "return_policy", "exchange", "exchange_item", "refund", "refunds", "damage", "missing", "wrong", "claim", "damaged_item", "incorrect_item", "missing_contents", "spoiled_items", "warranty", "product_warranty"],
+      "title": "Category Returns, Missing/Damaged Claims, Warranty & Refunds",
       "keywords": [
         "return", "returns", "exchange", "refund", "refunds", "damage", "damaged", "missing", "wrong",
         "expired", "spoiled", "quality", "size mismatch", "photo", "warranty", "working days", "wapas",
-        "रिफंड", "वापस", "वापसी", "एक्सचेंज", "टूटा", "खराब", "कम मिला", "गलत"
+        "broken", "defective", "extra item", "रिफंड", "वापस", "वापसी", "एक्सचेंज", "टूटा", "खराब", "कम मिला", "गलत", "वारंटी"
       ],
-      "fact_en": "Report issues from Order Details with photo evidence within: 2h for Food/Fruits/Vegetables/Dairy (no reverse pickup); 24h for Beauty/Grocery/Snacks/PersonalCare/Cleaning/Kitchen/Household/Stationery/Pooja; 48h for Fashion/Footwear (unused, tags intact) and Mobiles/Laptops/Electronics/Accessories/Appliances (DOA/damage/wrong model, brand warranty intact). Approved online refunds return 100% to the original Razorpay source with ₹0 deduction (UPI instant-48h, cards/banks 5-7 working days); unpaid COD gets no monetary refund.",
-      "fact_hi": "Order Details से फोटो के साथ शिकायत करें: खाना-सब्ज़ी-फल-डेयरी (2 घंटे), ब्यूटी व किराना (24 घंटे), कपड़े-जूते व इलेक्ट्रॉनिक्स (48 घंटे)। Online refund 100% उसी खाते में बिना किसी कटौती के लौटता है (UPI तुरंत-48h, card/bank 5-7 working days)।"
+      "fact_en": "Report damaged, wrong, spoiled, or missing items in Order Details with clear photo evidence within: 2h for Food/Fruits/Vegetables/Dairy (no reverse pickup); 24h for Beauty/Grocery/Snacks/PersonalCare/Cleaning/Kitchen/Household/Stationery/Pooja; 48h for Fashion/Footwear (unused, tags intact) and Electrical/Mobiles/Laptops/Electronics/Accessories/Appliances (DOA/damage/wrong model; brand warranty intact). Approved online refunds return 100% to the original Razorpay source (UPI instant-48h, cards/banks 5-7 working days); unpaid COD receives no monetary refund.",
+      "fact_hi": "टूटे, खराब, गलत या कम सामान की शिकायत Order Details में साफ़ फोटो के साथ करें: खाना-सब्ज़ी-फल-डेयरी (2 घंटे), ब्यूटी व किराना (24 घंटे), कपड़े-जूते, बिजली का सामान व इलेक्ट्रॉनिक्स (48 घंटे, टैग/ब्रांड वारंटी सहित)। Online refund 100% उसी Razorpay खाते में लौटता है (UPI तुरंत-48h, card/bank 5-7 working days)।"
     },
     {
       "id": "login_privacy_deletion",
-      "aliases": ["login", "otp", "privacy", "dpdp", "data", "delete_account", "deactivate"],
+      "aliases": ["login", "create_account", "otp", "privacy", "privacy_policy", "dpdp", "data", "delete_account", "account_deletion", "deactivate"],
       "title": "OTP Login, Privacy & Account Deletion",
       "keywords": [
-        "login", "otp", "sms", "2factor", "sign in", "privacy", "dpdp", "data", "safe", "security",
-        "delete", "delete account", "deactivate", "export", "aadhaar", "लॉगिन", "ओटीपी", "प्राइवेसी", "सुरक्षित", "डिलीट"
+        "login", "otp", "sms", "sign in", "sign up", "register", "password", "privacy", "dpdp",
+        "data", "safe", "security", "delete", "delete account", "deactivate", "export", "aadhaar",
+        "लॉगिन", "ओटीपी", "पासवर्ड", "प्राइवेसी", "सुरक्षित", "डिलीट", "अकाउंट"
       ],
-      "fact_en": "Customers sign in via Indian mobile SMS OTP (2Factor.in) — no government ID is ever asked from customers. Following DPDP Act 2023, you can export data, toggle consents, deactivate, or permanently delete your account inside Privacy Center or at apnagaonbazaar.in/delete-account.",
-      "fact_hi": "ग्राहक SMS OTP से login करते हैं और कोई ID नहीं माँगी जाती। Privacy Center या apnagaonbazaar.in/delete-account से आप डेटा डाउनलोड, खाता बंद या हमेशा के लिए डिलीट कर सकते हैं।"
+      "fact_en": "Customers sign in via Indian mobile SMS OTP (no password needed, and no government ID is ever asked from customers). Following DPDP Act 2023, you can export data, manage consents, deactivate, or permanently delete your account inside Privacy Center or at apnagaonbazaar.in/delete-account.",
+      "fact_hi": "ग्राहक मोबाइल नंबर OTP से login करते हैं (पासवर्ड या किसी ID की ज़रूरत नहीं)। Privacy Center या apnagaonbazaar.in/delete-account से आप डेटा डाउनलोड, खाता बंद या हमेशा के लिए डिलीट कर सकते हैं।"
     },
     {
       "id": "support_grievance",
-      "aliases": ["support", "help", "contact", "email", "grievance", "complaint", "sla"],
+      "aliases": ["support", "customer_support", "help", "contact", "email", "grievance", "complaint", "sla", "agent_escalation"],
       "title": "Customer Support & Grievance Desk",
       "keywords": [
         "support", "help", "contact", "email", "grievance", "complaint", "ticket", "chat", "officer",
-        "phone", "helpline", "number", "sla", "48 hours", "15 days", "madad", "सहायता", "मदद", "संपर्क", "शिकायत", "ईमेल"
+        "phone", "helpline", "number", "sla", "48 hours", "15 days", "madad", "talk to human", "agent",
+        "सहायता", "मदद", "संपर्क", "शिकायत", "ईमेल", "कस्टमर केयर", "हेल्पलाइन"
       ],
-      "fact_en": "Customer/privacy/grievance desk: contact@apnagaonbazaar.in (in-app: Account -> Help & Support -> Support Chat). Vendor/Runner partner desk: support@apnagaonbazaar.in. Grievance Officer: Dhiraj Kumar. SLA: 48-hour acknowledgement, 15-day resolution. (Note: no support phone/WhatsApp number is listed in our policy docs.)",
-      "fact_hi": "मदद के लिए Account -> Help & Support -> Support Chat खोलें या contact@apnagaonbazaar.in पर लिखें (दुकानदार/राइडर: support@apnagaonbazaar.in)। 48 घंटे में जवाब और 15 दिन में हल मिलता है।"
+      "fact_en": "Customer/privacy/grievance desk: contact@apnagaonbazaar.in (in-app: Account -> Help & Support -> Support Chat). Vendor/Runner partner desk: support@apnagaonbazaar.in. Grievance Officer: Dhiraj Kumar. SLA: 48-hour acknowledgement, 15-day resolution. No support phone or WhatsApp helpline is currently configured.",
+      "fact_hi": "सीधी मदद के लिए Account -> Help & Support -> Support Chat खोलें या contact@apnagaonbazaar.in पर लिखें (दुकानदार/राइडर: support@apnagaonbazaar.in)। 48 घंटे में जवाब और 15 दिन में हल मिलता है। अभी कोई कॉल या WhatsApp हेल्पलाइन नंबर उपलब्ध नहीं है।"
+    },
+    {
+      "id": "unsupported_features",
+      "aliases": ["international_shipping", "gift_cards", "gift_wrapping", "loyalty_program", "referral_program", "price_match", "financing", "wholesale_orders", "subscription_service", "guest_checkout", "wishlist", "newsletter_subscription"],
+      "title": "Features Not Currently Supported",
+      "keywords": [
+        "international", "abroad", "overseas", "gift card", "gift wrap", "loyalty", "points", "reward",
+        "referral", "price match", "paypal", "klarna", "afterpay", "wholesale", "bulk", "subscription",
+        "guest checkout", "newsletter", "अंतर्राष्ट्रीय", "गिफ्ट कार्ड", "रिवॉर्ड", "सब्सक्रिप्शन", "कूपन"
+      ],
+      "fact_en": "Apna GaonBazaar does not currently support international shipping, digital gift cards, gift wrapping, PayPal/foreign BNPL wallets, loyalty point tiers, referral bonuses, promo codes, price matching, recurring subscriptions, or guest checkout. Orders are placed inside the app after mobile OTP sign-in.",
+      "fact_hi": "अपना गाँवबाज़ार में अभी international shipping, gift cards, gift wrapping, PayPal, loyalty points, referral bonus, promo code, price match, subscription या guest checkout उपलब्ध नहीं हैं। OTP login के बाद ऐप से ही ऑर्डर करें।"
     },
     {
       "id": "bolo_capabilities",
@@ -195,8 +318,8 @@
         "bolo", "who are you", "what can you do", "your job", "limit", "limits", "can you order",
         "can you pay", "बोलो", "तुम कौन", "क्या कर सकते", "सीमा"
       ],
-      "fact_en": "Bolo helps ONLY with Apna GaonBazaar: answering platform/policy FAQs, finding live nearby items & prices, comparing specs, managing your Cart, and checking order status or stores. Bolo refuses off-topic questions and NEVER places orders or takes payments — tap Open Cart to confirm yourself.",
-      "fact_hi": "मैं सिर्फ Apna GaonBazaar में मदद करता हूँ — सवालों के जवाब, live stock/price खोजना, cart संभालना और order status देखना। मैं खुद order या payment नहीं करता, इसके लिए Open Cart दबाएँ।"
+      "fact_en": "Bolo is Apna GaonBazaar's official AI assistant inside the Bolo tab. Bolo answers verified platform/policy FAQs, finds live nearby items & prices, compares specs, manages your Cart, and checks order status/stores. Bolo NEVER places final orders, takes payments, confirms COD, or cancels/refunds orders — tap Open Cart to confirm yourself.",
+      "fact_hi": "मैं Bolo हूँ, अपना गाँवबाज़ार का AI सहायक। मैं सवालों के जवाब, live stock/price खोजना, cart संभालना और order status देखने में मदद करता हूँ। मैं खुद final order, payment या cancel/refund नहीं करता — इसके लिए Open Cart या My Orders इस्तेमाल करें।"
     }
   ]
 }

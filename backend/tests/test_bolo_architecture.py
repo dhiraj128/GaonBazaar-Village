@@ -28,13 +28,48 @@ def test_gaonbazaar_knowledge_retrieval_accurate():
     facts = retrieve_gaonbazaar_knowledge("How does cancellation and platform fee work?")
     joined = " ".join(f["fact_en"] for f in facts)
     assert "120-second" in joined
-    assert "₹3.00" in joined or "Rs 3" in joined
+    assert "₹5.00" in joined or "Rs 5" in joined
 
     partner_facts = retrieve_gaonbazaar_knowledge("How can a shopkeeper or delivery partner join Gaon Dukaan?")
     p_joined = " ".join(f["fact_en"] for f in partner_facts)
     assert "Gaon Dukaan" in p_joined
     assert "Gaon Mitra" in p_joined
     assert "Super Admin" in p_joined
+
+    offer_facts = retrieve_gaonbazaar_knowledge("Grand Launch Offer free delivery 99 199 299")
+    offer_text = " ".join(f["fact_en"] for f in offer_facts)
+    assert "₹99+" in offer_text and "₹199+" in offer_text and "₹299+" in offer_text
+
+    upi_facts = retrieve_gaonbazaar_knowledge("UPI payment debited order not confirmed")
+    upi_text = " ".join(f["fact_en"] for f in upi_facts)
+    assert "T+5" in upi_text and "contact@apnagaonbazaar.in" in upi_text
+
+    unsupported_facts = retrieve_gaonbazaar_knowledge("Do you offer international shipping or PayPal gift cards?")
+    unsupported_text = " ".join(f["fact_en"] for f in unsupported_facts)
+    assert "does not currently support" in unsupported_text.lower()
+
+    from app.services.ai_service import (
+        OFF_TOPIC_REFUSAL_BHOJPURI,
+        build_deterministic_conversation_response,
+        detect_turn_language,
+    )
+    assert detect_turn_language("रउआ बता सकेनी डिलीवरी चार्ज केतना बा?", "auto") == "bhojpuri"
+    assert detect_turn_language("Ka haal ba bhai, order kahan ba?", "auto") == "bhojpuri"
+    u1 = build_deterministic_conversation_response(
+        query="hmm",
+        turn_type="user",
+        preferred_language="bhojpuri",
+        unclear_attempt=1,
+    )
+    u2 = build_deterministic_conversation_response(
+        query="hmm",
+        turn_type="user",
+        preferred_language="bhojpuri",
+        unclear_attempt=2,
+    )
+    assert u1["detected_language"] == "bhojpuri" and "रउआ" in u1["reply"]
+    assert "Support Chat" in u2["reply"] and "contact@apnagaonbazaar.in" in u2["reply"]
+    assert "Apna GaonBazaar" in OFF_TOPIC_REFUSAL_BHOJPURI
 
 
 @pytest.mark.asyncio
@@ -834,6 +869,59 @@ async def test_gemini_tool_primary_groq_fallback_hinglish_rule_and_open_cart_ref
                     assert "confirm" in ob["reply"].lower()
                 else:
                     assert "cart" in ob["reply"].lower()
+
+            # 4-language fast-path parity & Bhojpuri schema/TTS/KB pricing checks
+            from app.schemas.ai import AIConversationResponse
+            from app.services.bolo_provider_manager import build_bolo_system_instruction
+            from app.services.bolo_voice_providers import resolve_edge_tts_voice, resolve_sarvam_speaker
+            from app.services.pricing_service import ACTIVE_PRICING_POLICY, DEFAULT_PRICING_TIERS
+
+            bhoj_resp = AIConversationResponse(action="conversation", reply="प्रणाम", detected_language="bhojpuri")
+            assert bhoj_resp.detected_language == "bhojpuri"
+            assert resolve_sarvam_speaker("female", "bhojpuri", "रउआ बताईं")[1] == "hi-IN"
+            assert resolve_edge_tts_voice("female", "bhojpuri", "raua batain") == "hi-IN-SwaraNeural"
+
+            # Verify KB matches live 6-slab delivery pricing, ₹5 platform fee & Launch Offer defaults
+            from app.services.bolo_knowledge import get_platform_info
+            deliv_en = get_platform_info("delivery_area_fees")["facts"][0]["en"]
+            deliv_hi = get_platform_info("delivery_area_fees")["facts"][0]["hi"]
+            assert len(DEFAULT_PRICING_TIERS) == 6
+            assert ACTIVE_PRICING_POLICY["platform_fee"] == 5.0
+            for slab_text in ("0-500 m ₹5", "500 m-1 km ₹10", "1-2 km ₹15", "2-4 km ₹20", "4-6 km ₹25", "6-8 km ₹35", "₹5.00 platform fee"):
+                assert slab_text in deliv_en
+            assert "Grand Launch Offer" in deliv_hi
+            assert "Electrical" in get_platform_info("returns_refunds")["facts"][0]["en"]
+            login_en = get_platform_info("login_privacy_deletion")["facts"][0]["en"]
+            assert "SMS OTP" in login_en and "2Factor" not in login_en
+
+            # Prompt includes all 4 compact few-shot style examples
+            sys_prompt = build_bolo_system_instruction(preferred_language="auto", voice_gender="female")
+            for marker in ("STYLE EXAMPLES", "Clothing/size clarify:", "Direct grocery/FAQ", "Checkout boundary:", "Unclear voice (2-step):"):
+                assert marker in sys_prompt
+
+            # Bhojpuri checkout refusal & unsupported-feature parity via API
+            rb = await client.post(
+                "/api/v1/ai/conversation",
+                json={"turn_type": "user", "query": "हमरा अभी ऑर्डर कर द", "preferred_language": "auto"},
+                headers=headers,
+            )
+            assert rb.status_code == 200 and rb.json()["action"] == "open_cart" and rb.json()["detected_language"] == "bhojpuri"
+
+            for q_u, exp_lang in (
+                ("Do you accept PayPal or gift cards?", "en"),
+                ("क्या आप पेपल या गिफ्ट कार्ड लेते हैं?", "hi"),
+                ("promo code milega kya", "hinglish"),
+                ("रउआ लगे गिफ्ट कार्ड बा?", "bhojpuri"),
+            ):
+                ru = await client.post(
+                    "/api/v1/ai/conversation",
+                    json={"turn_type": "user", "query": q_u, "preferred_language": "auto"},
+                    headers=headers,
+                )
+                assert ru.status_code == 200
+                ub = ru.json()
+                assert ub["ai_provider"] == "kb_unsupported"
+                assert ub["detected_language"] == exp_lang
     finally:
         _PROVIDER_COOLDOWN_UNTIL.clear()
         clear_voice_daily_pause()

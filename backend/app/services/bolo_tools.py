@@ -248,6 +248,10 @@ class BoloToolContext:
         self.already_asked_slots: List[str] = [
             str(s) for s in (st.get("already_asked_slots") or []) if s
         ][:20]
+        try:
+            self.unclear_count: int = max(0, int(st.get("unclear_count") or 0))
+        except Exception:
+            self.unclear_count = 0
         self.ui_events: List[Dict[str, Any]] = []
         self._turn_inventory: Optional[Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Dict[str, Any]]]] = None
         self.store_dist_cache: Dict[str, float] = {}
@@ -310,10 +314,13 @@ class BoloToolContext:
             "shopping_list": [dict(x) for x in self.shopping_list[:30]],
             "active_filters": dict(self.active_filters),
             "already_asked_slots": list(self.already_asked_slots[:20]),
+            "unclear_count": self.unclear_count,
         }
 
     def format_memory_prompt(self) -> str:
         parts: List[str] = []
+        if self.unclear_count > 0:
+            parts.append(f"UNCLEAR_ATTEMPTS: {self.unclear_count}")
         if self.last_shown_products:
             cards = [
                 f"#{i+1}: {p.get('name_en')} ({p.get('unit')}, ₹{float(p.get('price') or 0):.0f}, stock={p.get('stock_quantity', 0)}, id={p.get('id')})"

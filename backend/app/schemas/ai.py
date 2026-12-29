@@ -46,7 +46,7 @@ class AIQueryResponse(BaseModel):
 class AIConversationRequest(BaseModel):
     turn_type: Literal["greeting", "user"] = "user"
     query: str = Field(default="", max_length=700)
-    preferred_language: Literal["auto", "en", "hi", "hinglish"] = "auto"
+    preferred_language: Literal["auto", "en", "hi", "hinglish", "bhojpuri"] = "auto"
     preferred_voice: Literal["female", "male"] = "female"
     input_mode: Literal["voice", "text"] = "voice"
     latitude: Optional[float] = None
@@ -79,7 +79,7 @@ class AIConversationResponse(BaseModel):
     target_query: Optional[str] = Field(default=None, max_length=300)
     quantity: Optional[int] = Field(default=None, ge=1, le=99)
     pack_size: Optional[str] = Field(default=None, max_length=40)
-    detected_language: Optional[Literal["en", "hi", "hinglish"]] = None
+    detected_language: Optional[Literal["en", "hi", "hinglish", "bhojpuri"]] = None
     ai_provider: Optional[str] = None
     llm_model: Optional[str] = None
     gemini_r1_ms: Optional[int] = None

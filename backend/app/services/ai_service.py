@@ -180,10 +180,10 @@ SUPPORT_REDIRECT_KEYWORDS = {
     "checkout": [
         "place order", "place my order", "place an order", "confirm order", "confirm my order",
         "complete checkout", "checkout now", "start checkout", "proceed to checkout", "checkout karo",
-        "order place", "order book", "order kar do", "order karo", "order de do",
+        "order place", "order book", "order kar do", "order karo", "order de do", "order kara", "order kar da",
         "pay now", "start payment", "make payment", "complete payment",
         "pay via upi", "pay with upi", "pay by card", "payment karo", "payment kar do",
-        "ऑर्डर बुक", "ऑर्डर कन्फर्म", "ऑर्डर करो", "ऑर्डर कर दो", "ऑर्डर दे दो",
+        "ऑर्डर बुक", "ऑर्डर कन्फर्म", "ऑर्डर करो", "ऑर्डर कर दो", "ऑर्डर दे दो", "ऑर्डर कर द",
         "ऑर्डर लगा दो", "ऑर्डर प्लेस", "पेमेंट करो", "पेमेंट कर दो", "चेकआउट करो", "भुगतान करो",
     ],
     "account": [
@@ -269,6 +269,48 @@ def is_voice_checkout_or_payment_attempt(lowered: str) -> bool:
 
 OFF_TOPIC_REFUSAL_HI = "माफ़ कीजिए, मैं सिर्फ Apna GaonBazaar से जुड़ी मदद कर सकता हूँ। बताइए, आज क्या ढूँढूँ?"
 OFF_TOPIC_REFUSAL_EN = "Sorry, I can only help with Apna GaonBazaar. What can I look for today?"
+OFF_TOPIC_REFUSAL_BHOJPURI = "माफ़ करब, हम खाली Apna GaonBazaar से जुड़ल मदद कर सकत बानी। बताईं, आज का देखीं?"
+
+_UNSUPPORTED_FEATURE_PATTERN = re.compile(
+    r"\b(?:promo\s*codes?|coupon\s*codes?|have a coupon|apply coupon|gift\s*cards?|gift\s*wrap(?:ping)?|"
+    r"international\s*(?:shipping|delivery)|ship\s*(?:abroad|internationally|overseas)|overseas\s*delivery|"
+    r"paypal|afterpay|klarna|loyalty\s*(?:points?|program)|reward\s*points?|referral\s*(?:bonus|program)|"
+    r"price\s*match(?:ing)?|guest\s*checkout|wholesale\s*orders?|subscription\s*(?:service|plan)s?|"
+    r"recurring\s*(?:order|subscription)s?)\b|"
+    r"गिफ्ट\s*कार्ड|अंतर्राष्ट्रीय\s*(?:डिलीवरी|शिपिंग)|कूपन\s*कोड|प्रोमो\s*कोड|लॉयल्टी\s*पॉइंट|रेफरल\s*बोनस|गेस्ट\s*चेकआउट|पेपल",
+    re.IGNORECASE,
+)
+
+
+def is_unsupported_feature_query(text: str) -> bool:
+    """True for features explicitly not supported on Apna GaonBazaar (gift cards, PayPal, coupons, etc.)."""
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    return bool(_UNSUPPORTED_FEATURE_PATTERN.search(raw))
+
+
+def get_unsupported_feature_reply(lang: str) -> str:
+    """Single-source-of-truth concise reply across EN, HI, Hinglish, and Bhojpuri."""
+    if lang == "bhojpuri":
+        return (
+            "अपना गाँवबाज़ार में अभी gift card, promo code, PayPal, international delivery, loyalty point भा guest checkout नइखे। "
+            "OTP login के बाद लाइव Grand Launch Offer Cart में देख सकत बानी।"
+        )
+    if lang == "hi":
+        return (
+            "अपना गाँवबाज़ार में अभी gift card, promo code, PayPal, international delivery, loyalty points या guest checkout उपलब्ध नहीं हैं। "
+            "OTP login के बाद लाइव Grand Launch Offer Cart में देख सकते हैं।"
+        )
+    if lang == "hinglish":
+        return (
+            "Apna GaonBazaar mein abhi gift card, promo code, PayPal, international delivery, loyalty points ya guest checkout available nahi hai. "
+            "OTP login ke baad live Grand Launch Offer seedhe Cart mein dikhta hai."
+        )
+    return (
+        "Apna GaonBazaar doesn't currently support gift cards, promo codes, PayPal, international delivery, loyalty points, or guest checkout. "
+        "Please sign in with SMS OTP and check live Grand Launch Offer eligibility in Cart."
+    )
 
 _ON_TOPIC_ALLOW_PATTERN = re.compile(
     r"\b(gaonbazaar|apna\s*gaon|gaon\s*dukaan|gaon\s*mitra|apnagaonbazaar|bolo|"
@@ -1128,9 +1170,21 @@ def parse_ai_shopping_query(
 def detect_turn_language(text: str, preferred_language: str = "en") -> str:
     raw = (text or "").strip()
     if not raw:
-        return preferred_language if preferred_language in ("en", "hi", "hinglish") else "en"
+        return preferred_language if preferred_language in ("en", "hi", "hinglish", "bhojpuri") else "en"
     has_devanagari = bool(re.search(r"[\u0900-\u097f]", raw))
     low = raw.lower()
+    has_bhojpuri = bool(
+        re.search(
+            r"\b(raua|raura|hamra|hamke|tohra|ketna|kawan|kavno|kahiya|chahin|batain|batawa|"
+            r"karba|karab|hoi|hoee|bhail|baate|baani|bani|bade|badan|hamni|rakh da|daal da|"
+            r"dekh da|ka haal ba|kya haal ba|thik ba|theek ba|mil jaai|na ba|nai khe|naikhe)\b|"
+            r"रउआ|रउरा|हमरा|हमके|तोहरा|केतना|कवन|कवनो|कहिया|चाहीं|बताईं|देखीं|बाटे|बाड़न|"
+            r"बानी|भइल|नइखे|होई|करब|हमनी|का हाल बा|ठीक बा|मिल जाई|रख द|डाल द",
+            low,
+        )
+    )
+    if has_bhojpuri:
+        return "bhojpuri"
     has_hinglish_words = bool(
         re.search(
             r"\b(mujhe|dikhao|dikha|chahiye|wala|wali|wale|rupaye|doodh|dudh|chawal|aata|atta|aloo|"
@@ -1156,8 +1210,8 @@ def detect_turn_language(text: str, preferred_language: str = "en") -> str:
         return "hi"
     if has_english_words:
         return "en"
-    if preferred_language == "hi":
-        return "hi"
+    if preferred_language in ("hi", "hinglish", "bhojpuri"):
+        return preferred_language
     return "en"
 
 
@@ -1169,16 +1223,19 @@ def build_deterministic_conversation_response(
     history: Optional[List[Dict[str, Any]]] = None,
     cart_items: Optional[List[Dict[str, Any]]] = None,
     active_search: Optional[Dict[str, Any]] = None,
+    unclear_attempt: int = 1,
 ) -> Dict[str, Any]:
     """
-    Context-aware multilingual fallback for Bolo when live Gemini is unreachable or quota-exhausted.
-    Automatically detects English / Hindi / Hinglish per turn and preserves active_search + history context.
+    Context-aware multilingual fallback for Bolo when live Gemini/Groq is unreachable or input is unclear.
+    Automatically detects English / Hindi / Hinglish / Bhojpuri per turn and preserves context.
     """
     raw = (query or "").strip()
     low = raw.lower()
     lang = preferred_language if turn_type == "greeting" else detect_turn_language(raw, preferred_language)
 
-    def _msg(en: str, hi: str, hinglish: str) -> str:
+    def _msg(en: str, hi: str, hinglish: str, bhojpuri: Optional[str] = None) -> str:
+        if lang == "bhojpuri":
+            return bhojpuri or hi
         if lang == "hi":
             return hi
         if lang == "hinglish":
@@ -1187,23 +1244,26 @@ def build_deterministic_conversation_response(
 
     if turn_type == "greeting" or is_greeting_or_chat_only(low):
         no_apos = re.sub(r"['’]", "", low)
-        if re.search(r"\b(im good|i am good|im fine|i am fine|doing (?:good|well|great)|all good|main theek|sab theek|theek hoon|thik hu|badhiya|badiya)\b|मैं ठीक|सब ठीक|बढ़िया", no_apos):
+        if re.search(r"\b(im good|i am good|im fine|i am fine|doing (?:good|well|great)|all good|main theek|sab theek|theek hoon|thik hu|badhiya|badiya|thik ba|theek ba)\b|मैं ठीक|सब ठीक|बढ़िया|ठीक बा", no_apos):
             reply = _msg(
                 "That's great! How can I help you today?",
                 "बहुत बढ़िया! बताइए आज मैं आपकी क्या मदद कर सकता हूँ?",
-                "That's great! Bataiye aaj main aapki kya madad kar sakta hoon?",
+                "Bahut badhiya! Bataiye aaj main aapki kya madad kar sakta hoon?",
+                "बहुत नीक बा! बताईं आज हम रउआ के का मदद करीं?",
             )
-        elif GENERAL_CHAT_PATTERNS.search(low):
+        elif GENERAL_CHAT_PATTERNS.search(low) or "ka haal ba" in no_apos or "का हाल बा" in no_apos:
             reply = _msg(
                 "I'm doing great, thank you! How are you today?",
                 "मैं बिल्कुल ठीक हूँ, धन्यवाद! बताइए आप कैसे हैं और आज क्या मदद करूँ?",
                 "Main bilkul theek hoon, shukriya! Bataiye aap kaise hain aur aaj kya madad chahiye?",
+                "हम बिल्कुल ठीक बानी, धन्यवाद! रउआ बताईं, आज का सेवा करीं?",
             )
         else:
             reply = _msg(
                 "Hello! How can I help you today?",
                 "नमस्ते! बताइए आज मैं आपकी क्या मदद कर सकता हूँ?",
                 "Namaste! Bataiye aaj main aapki kya madad kar sakta hoon?",
+                "प्रणाम! बताईं आज हम रउआ के का मदद कर सकींला?",
             )
         return {
             "action": "conversation",
@@ -1215,11 +1275,35 @@ def build_deterministic_conversation_response(
     # Explicit order placement / checkout navigation (never auto-submits order or payment)
     if is_voice_checkout_or_payment_attempt(low):
         return {
-            "action": "navigate_checkout",
+            "action": "open_cart",
             "reply": _msg(
-                "Opening Checkout so you can review and confirm your order.",
-                "मैं चेकआउट खोल रहा हूँ ताकि आप जाँच कर ऑर्डर कन्फर्म कर सकें।",
-                "Main Checkout khol raha hoon taaki aap check karke order confirm kar sakein.",
+                "I can't place the final order or payment directly, but I can help you add items to your cart. Tap the product -> Add to Cart, then open the Cart tab to review and checkout.",
+                "मैं सीधे final order या payment confirm नहीं कर सकता, लेकिन सामान Cart में जोड़ने में मदद कर सकता हूँ। कृपया Open Cart दबाकर जाँचें और खुद checkout करें।",
+                "Main aapke liye direct order place nahi kar sakta, lekin sahi samaan dhoondh kar Add to Cart mein madad kar sakta hoon. Open Cart dabayein aur Cart tab se checkout kar lein.",
+                "हम सीधे final order या payment ना कर सकींला, लेकिन सामान Cart में जोड़े में मदद कर सकींला। Open Cart दबाके जाँच लीं आ खुद checkout कर लीं।",
+            ),
+            "catalog_query": "",
+            "detected_language": lang,
+        }
+
+    # Unsupported features & strict off-topic parity with fast-path router
+    if is_unsupported_feature_query(raw):
+        return {
+            "action": "conversation",
+            "reply": get_unsupported_feature_reply(lang),
+            "catalog_query": "",
+            "detected_language": lang,
+        }
+
+    if is_off_topic_query(raw):
+        return {
+            "action": "conversation",
+            "reply": (
+                OFF_TOPIC_REFUSAL_BHOJPURI
+                if lang == "bhojpuri"
+                else OFF_TOPIC_REFUSAL_HI
+                if lang in ("hi", "hinglish")
+                else OFF_TOPIC_REFUSAL_EN
             ),
             "catalog_query": "",
             "detected_language": lang,
@@ -1236,6 +1320,7 @@ def build_deterministic_conversation_response(
                 "Checking your orders now.",
                 "मैं आपके ऑर्डर की जानकारी देख रहा हूँ।",
                 "Main aapke order ki jankari dekh raha hoon.",
+                "हम रउआ के ऑर्डर के स्थिति अभी देख रहल बानी।",
             ),
             "catalog_query": "",
             "detected_language": lang,
@@ -1252,6 +1337,7 @@ def build_deterministic_conversation_response(
                 "Showing nearby stores open for delivery.",
                 "आपके पास खुली दुकानें दिखा रहा हूँ।",
                 "Aapke paas khuli dukanein dikha raha hoon.",
+                "रउआ के नज़दीक खुली दुकान देखावत बानी।",
             ),
             "catalog_query": "",
             "detected_language": lang,
@@ -1268,6 +1354,7 @@ def build_deterministic_conversation_response(
                 "Opening your Monthly Grocery List.",
                 "आपकी मासिक राशन सूची खोल रहा हूँ।",
                 "Aapki monthly ration list khol raha hoon.",
+                "रउआ के महीना वाला राशन लिस्ट खोल रहल बानी।",
             ),
             "catalog_query": "",
             "detected_language": lang,
@@ -1284,6 +1371,7 @@ def build_deterministic_conversation_response(
                 "Here are popular fresh picks from nearby stores.",
                 "यहाँ नज़दीकी दुकानों के लोकप्रिय सामान हैं।",
                 "Yahan paas ki dukaanon ke popular items hain.",
+                "इहाँ नज़दीकी दुकान के बढ़िया आ पॉपुलर सामान बा।",
             ),
             "catalog_query": raw,
             "detected_language": lang,
@@ -1349,15 +1437,13 @@ def build_deterministic_conversation_response(
     if is_noise_or_filler(low) and not (
         re.match(r"^(haan|ha|yes)\b", low) and isinstance((active_search or {}).get("shown_items"), list) and len((active_search or {}).get("shown_items", [])) > 0
     ):
+        from app.services.bolo_knowledge import get_unclear_recovery_message
         return {
             "action": "conversation",
-            "reply": _msg(
-                "I'm listening — tell me what you'd like to shop for.",
-                "मैं सुन रहा हूँ — बताइए आपको क्या सामान चाहिए?",
-                "Main sun raha hoon — bataiye kya saaman chahiye?",
-            ),
+            "reply": get_unclear_recovery_message(lang, attempt=unclear_attempt),
             "catalog_query": "",
             "detected_language": lang,
+            "is_unclear": True,
         }
 
     # Budget / follow-up refinement on active_search
@@ -1370,15 +1456,13 @@ def build_deterministic_conversation_response(
     stripped_target = _strip_search_noise(low)
     has_budget = _extract_budget_limit(low) is not None
     if not stripped_target and not has_budget:
+        from app.services.bolo_knowledge import get_unclear_recovery_message
         return {
             "action": "conversation",
-            "reply": _msg(
-                "I'm here! Feel free to chat or ask me to find any grocery or household item.",
-                "मैं सुन रहा हूँ! आप सामान्य बात कर सकते हैं या कोई भी सामान ढूँढने के लिए कह सकते हैं।",
-                "Main sun raha hoon! Aap baat kar sakte hain ya koi bhi samaan maang sakte hain.",
-            ),
+            "reply": get_unclear_recovery_message(lang, attempt=unclear_attempt),
             "catalog_query": "",
             "detected_language": lang,
+            "is_unclear": True,
         }
 
     return {

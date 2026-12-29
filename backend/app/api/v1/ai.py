@@ -29,14 +29,17 @@ from app.schemas.ai import (
     VoicePreferenceRequest,
 )
 from app.services.ai_service import (
+    OFF_TOPIC_REFUSAL_BHOJPURI,
     OFF_TOPIC_REFUSAL_EN,
     OFF_TOPIC_REFUSAL_HI,
     build_deterministic_conversation_response,
     detect_turn_language,
+    get_unsupported_feature_reply,
     is_greeting_or_chat_only,
     is_noise_or_filler,
     is_off_topic_query,
     is_support_or_out_of_scope_query,
+    is_unsupported_feature_query,
     is_voice_checkout_or_payment_attempt,
     parse_ai_shopping_query,
 )
@@ -493,7 +496,12 @@ def _sanitize_conversation_history(items: List[Dict[str, Any]]) -> List[Dict[str
 
 def _fast_path_conversation_shortcut(data: AIConversationRequest, detected_lang: str) -> Optional[AIConversationResponse]:
     if data.turn_type == "user" and is_voice_checkout_or_payment_attempt(data.query.lower()):
-        if detected_lang in ("hi", "hinglish"):
+        if detected_lang == "bhojpuri":
+            refusal = (
+                "हम सीधे final order या payment ना कर सकींला, लेकिन सामान Cart में जोड़े में मदद कर सकींला। "
+                "कृपया नीचे Open Cart दबाके जाँच लीं आ खुद checkout कर लीं।"
+            )
+        elif detected_lang in ("hi", "hinglish"):
             refusal = (
                 "मैं सामान आपके cart में जोड़ सकता हूँ, लेकिन final order या payment मैं confirm नहीं कर सकता। "
                 "कृपया नीचे Open Cart दबाकर अपना order review और confirm कर लें।"
@@ -511,8 +519,22 @@ def _fast_path_conversation_shortcut(data: AIConversationRequest, detected_lang:
             ui_events=[{"type": "open_cart"}],
         )
 
+    if data.turn_type == "user" and is_unsupported_feature_query(data.query):
+        return AIConversationResponse(
+            action="conversation",
+            reply=get_unsupported_feature_reply(detected_lang),
+            detected_language=detected_lang,
+            ai_provider="kb_unsupported",
+        )
+
     if data.turn_type == "user" and is_off_topic_query(data.query):
-        refusal = OFF_TOPIC_REFUSAL_HI if detected_lang in ("hi", "hinglish") else OFF_TOPIC_REFUSAL_EN
+        refusal = (
+            OFF_TOPIC_REFUSAL_BHOJPURI
+            if detected_lang == "bhojpuri"
+            else OFF_TOPIC_REFUSAL_HI
+            if detected_lang in ("hi", "hinglish")
+            else OFF_TOPIC_REFUSAL_EN
+        )
         return AIConversationResponse(
             action="conversation",
             reply=refusal,
@@ -525,7 +547,9 @@ def _fast_path_conversation_shortcut(data: AIConversationRequest, detected_lang:
         data.query.lower(),
     ):
         track_reply = (
-            "मैं आपका ऑर्डर ट्रैक खोल रहा हूँ।"
+            "हम रउआ के ऑर्डर ट्रैक खोल रहल बानी।"
+            if detected_lang == "bhojpuri"
+            else "मैं आपका ऑर्डर ट्रैक खोल रहा हूँ।"
             if detected_lang == "hi"
             else "Main aapka order tracking khol raha hoon."
             if detected_lang == "hinglish"
@@ -715,6 +739,10 @@ async def process_ai_conversation(
         and not (isinstance(data.active_search, dict) and bool(data.active_search.get("shown_items")))
     ):
         used_provider = "fallback"
+        prior_sess = dict(data.session_state or {}) if isinstance(data.session_state, dict) else {}
+        next_unclear = max(0, int(prior_sess.get("unclear_count") or 0)) + 1
+        prior_sess["unclear_count"] = next_unclear
+        data.session_state = prior_sess
         result = build_deterministic_conversation_response(
             query=raw_trimmed,
             turn_type=data.turn_type,
@@ -722,6 +750,7 @@ async def process_ai_conversation(
             history=history,
             cart_items=data.cart_items,
             active_search=data.active_search,
+            unclear_attempt=next_unclear,
         )
     else:
         result, used_provider, ui_events = await run_conversational_with_failover(
@@ -1210,12 +1239,17 @@ async def stream_bolo_voice_turn(
         shortcut = _fast_path_conversation_shortcut(req_obj, detected_lang)
         if shortcut is not None and shortcut.action in ("open_cart", "conversation"):
             fast_lane = True
-            sc_lang = "hi" if shortcut.detected_language in ("hi", "hinglish") else "en"
-            sc_kind = "place_order_refusal" if shortcut.action == "open_cart" else "off_topic_refusal"
-            sc_reply = BOLO_STATIC_CLIPS.get(sc_kind, {}).get(f"{sc_lang}_{norm_voice}") or (shortcut.reply or "")
+            sc_lang = "hi" if shortcut.detected_language in ("hi", "hinglish", "bhojpuri") else "en"
+            if shortcut.ai_provider in ("policy_guard", "scope_guard") and shortcut.detected_language != "bhojpuri":
+                sc_kind = "place_order_refusal" if shortcut.action == "open_cart" else "off_topic_refusal"
+                sc_reply = BOLO_STATIC_CLIPS.get(sc_kind, {}).get(f"{sc_lang}_{norm_voice}") or (shortcut.reply or "")
+                sc_static_kind: Optional[str] = sc_kind
+            else:
+                sc_reply = shortcut.reply or ""
+                sc_static_kind = None
             if sc_reply:
                 yield _sse({"type": "delta", "delta": sc_reply})
-            _, _, audio_ev = await _emit_tts_event(sc_reply, sc_lang, static_kind=sc_kind, force_lang=True)
+            _, _, audio_ev = await _emit_tts_event(sc_reply, sc_lang, static_kind=sc_static_kind, force_lang=True)
             if audio_ev:
                 yield _sse(audio_ev)
             total_server_ms = int((_time.monotonic() - t_recv_mono) * 1000)
@@ -1310,7 +1344,7 @@ async def stream_bolo_voice_turn(
         if not sent_deltas and final_resp.action == "conversation" and final_resp.reply:
             yield _sse({"type": "delta", "delta": final_resp.reply})
 
-        tts_lang = "hi" if final_resp.detected_language in ("hi", "hinglish") else "en"
+        tts_lang = "hi" if final_resp.detected_language in ("hi", "hinglish", "bhojpuri") else "en"
         _, _, audio_ev = await _emit_tts_event(final_resp.reply or "", tts_lang, force_lang=True)
         if audio_ev:
             yield _sse(audio_ev)
