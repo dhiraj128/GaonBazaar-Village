@@ -621,4 +621,14 @@ const Map<String, String> stringsHi = {
   'service_unreachable_notified': 'Request Saved • हम शुरू होते ही सूचित करेंगे',
   'service_unreachable_notify_toast': 'We\'ll notify you when Apna GaonBazaar launches in your area! • शुरू होते ही आपको सूचित करेंगे!',
   'service_unreachable_footnote': 'Expanding rapidly across rural and local markets. / स्थानीय बाज़ारों में तेज़ी से विस्तार जारी।',
+
+  // Post-Login Serviceability Check & Location Fallback
+  'service_checking_title': 'आपके क्षेत्र में सेवा की जाँच हो रही है...',
+  'service_checking_subtitle': 'आपके स्थान पर डिलीवरी करने वाली नज़दीकी दुकानों की जाँच हो रही है।',
+  'service_checking_gps_hint': 'आपका GPS स्थान खोजा जा रहा है',
+  'service_checking_stores_hint': 'आसपास की पार्टनर दुकानों की जाँच',
+  'service_location_prompt_title': 'अपना डिलीवरी स्थान चुनें',
+  'service_location_prompt_body': 'आपके क्षेत्र में उपलब्ध लोकल दुकानें देखने के लिए आपका स्थान आवश्यक है।',
+  'service_location_prompt_btn': 'मैप पर स्थान चुनें',
+  'service_location_retry_gps': 'GPS से फिर कोशिश करें',
 };

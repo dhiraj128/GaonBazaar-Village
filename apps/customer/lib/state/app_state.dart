@@ -121,14 +121,22 @@ class CustomerAppState extends ChangeNotifier {
     return true;
   }
 
-  // Categories & cached browse catalog (shared across HomeTab & CategoriesTab)
+  // Categories & cached browse catalog (shared across HomeTab & CategoriesTab, disk-backed SWR)
+  static const String _kHomeFeedCacheKey = 'gb_cached_home_feed_v1';
+  static const String _kCategoriesCacheKey = 'gb_cached_categories_v1';
   List<GBCategory> categories = [];
   List<GBStore> browseStores = [];
   Map<String, List<GBProduct>> browseProductsByStore = {};
   String? _browseAddressKey;
+  double? lastResolvedLatitude;
+  double? lastResolvedLongitude;
+  bool lastBrowseFetchSucceeded = false;
+  bool hasCompletedBrowseFetch = false;
   DateTime? _lastBrowseFetchAt;
+  DateTime? _lastCategoriesFetchAt;
   bool isLoadingBrowseCatalog = false;
   Future<void>? _browseCatalogInFlight;
+  Future<void>? _categoriesFetchInFlight;
 
   // Orders
   List<GBOrder> myOrders = [];
@@ -588,6 +596,7 @@ class CustomerAppState extends ChangeNotifier {
             .toList();
       }
       _restoreCartFromPrefs(prefs);
+      _restoreHomeCacheFromPrefs(prefs);
       _restoreAppConfigFromPrefs(prefs);
 
       // 5. Within Splash window, recover expired access token or verify session if possible
@@ -1006,6 +1015,10 @@ class CustomerAppState extends ChangeNotifier {
     browseStores = [];
     browseProductsByStore = {};
     _browseAddressKey = null;
+    lastResolvedLatitude = null;
+    lastResolvedLongitude = null;
+    lastBrowseFetchSucceeded = false;
+    hasCompletedBrowseFetch = false;
     notifyListeners();
 
     await sessionStore.clearTokens();
@@ -1491,6 +1504,10 @@ class CustomerAppState extends ChangeNotifier {
   void setAddress(GBAddress address) async {
     selectedAddress = address;
     _browseAddressKey = null;
+    lastResolvedLatitude = null;
+    lastResolvedLongitude = null;
+    lastBrowseFetchSucceeded = false;
+    hasCompletedBrowseFetch = false;
     notifyListeners();
     if (_cartItems.isNotEmpty && !hasValidCoordinates(_cartStoreLat, _cartStoreLng)) {
       resolveCartStoreCoordinates();
@@ -1501,10 +1518,103 @@ class CustomerAppState extends ChangeNotifier {
     } catch (_) {}
   }
 
-  void cacheBrowseCatalog(
+  void _restoreHomeCacheFromPrefs(SharedPreferences prefs) {
+    try {
+      final catsRaw = prefs.getString(_kCategoriesCacheKey);
+      if (catsRaw != null && catsRaw.isNotEmpty) {
+        final decodedCats = jsonDecode(catsRaw);
+        if (decodedCats is List) {
+          final parsedCats = decodedCats
+              .whereType<Map>()
+              .map((e) => GBCategory.fromJson(Map<String, dynamic>.from(e)))
+              .toList();
+          if (parsedCats.isNotEmpty) {
+            categories = parsedCats;
+          }
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final feedRaw = prefs.getString(_kHomeFeedCacheKey);
+      if (feedRaw != null && feedRaw.isNotEmpty) {
+        final decoded = jsonDecode(feedRaw);
+        if (decoded is Map) {
+          final addrKey = decoded['address_key']?.toString();
+          final currentAddrKey = hasConfirmedAddress
+              ? '${selectedAddress.latitude.toStringAsFixed(4)},${selectedAddress.longitude.toStringAsFixed(4)}'
+              : null;
+          if (addrKey != null && addrKey.isNotEmpty && (currentAddrKey == null || addrKey == currentAddrKey)) {
+            final storesRaw = decoded['stores'];
+            final prodsRaw = decoded['products_by_store'];
+            final parsedStores = (storesRaw is List)
+                ? storesRaw
+                    .whereType<Map>()
+                    .map((e) => GBStore.fromJson(Map<String, dynamic>.from(e)))
+                    .toList()
+                : <GBStore>[];
+            final Map<String, List<GBProduct>> parsedProds = {};
+            if (prodsRaw is Map) {
+              for (final entry in prodsRaw.entries) {
+                final sid = entry.key.toString();
+                if (entry.value is List) {
+                  parsedProds[sid] = (entry.value as List)
+                      .whereType<Map>()
+                      .map((e) => GBProduct.fromJson(Map<String, dynamic>.from(e)))
+                      .toList();
+                }
+              }
+            }
+            if (parsedStores.isNotEmpty) {
+              browseStores = parsedStores;
+              browseProductsByStore = parsedProds;
+              for (final s in parsedStores) {
+                _knownStoresById[s.id] = s;
+              }
+              _browseAddressKey = addrKey;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistHomeCache(
+    String? addrKey,
     List<GBStore> stores,
     Map<String, List<GBProduct>> productsByStore,
-  ) {
+  ) async {
+    if (addrKey == null || addrKey.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final payload = {
+        'address_key': addrKey,
+        'cached_at': DateTime.now().toUtc().toIso8601String(),
+        'stores': stores.map((s) => s.toJson()).toList(),
+        'products_by_store': {
+          for (final e in productsByStore.entries)
+            e.key: e.value.map((p) => p.toJson()).toList(),
+        },
+      };
+      await prefs.setString(_kHomeFeedCacheKey, jsonEncode(payload));
+    } catch (_) {}
+  }
+
+  Future<void> _persistCategoriesCache(List<GBCategory> cats) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _kCategoriesCacheKey,
+        jsonEncode(cats.map((c) => c.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  void cacheBrowseCatalog(
+    List<GBStore> stores,
+    Map<String, List<GBProduct>> productsByStore, {
+    String? overrideAddressKey,
+  }) {
     browseStores = List<GBStore>.from(stores);
     browseProductsByStore = {
       for (final e in productsByStore.entries) e.key: List<GBProduct>.from(e.value),
@@ -1512,19 +1622,28 @@ class CustomerAppState extends ChangeNotifier {
     for (final s in stores) {
       _knownStoresById[s.id] = s;
     }
-    _browseAddressKey = hasConfirmedAddress
-        ? '${selectedAddress.latitude.toStringAsFixed(4)},${selectedAddress.longitude.toStringAsFixed(4)}'
-        : null;
+    _browseAddressKey = overrideAddressKey ??
+        (hasConfirmedAddress
+            ? '${selectedAddress.latitude.toStringAsFixed(4)},${selectedAddress.longitude.toStringAsFixed(4)}'
+            : null);
     _lastBrowseFetchAt = DateTime.now();
+    unawaited(_persistHomeCache(_browseAddressKey, browseStores, browseProductsByStore));
   }
 
   bool get hasCurrentBrowseCatalog => hasConfirmedAddress && _browseAddressKey ==
       '${selectedAddress.latitude.toStringAsFixed(4)},${selectedAddress.longitude.toStringAsFixed(4)}';
 
-  Future<void> refreshBrowseCatalogIfNeeded({bool force = false}) async {
-    if (!hasConfirmedAddress) return;
-    final addrKey =
-        '${selectedAddress.latitude.toStringAsFixed(4)},${selectedAddress.longitude.toStringAsFixed(4)}';
+  Future<void> refreshBrowseCatalogIfNeeded({
+    bool force = false,
+    double? overrideLatitude,
+    double? overrideLongitude,
+  }) async {
+    final lat = overrideLatitude ?? (hasConfirmedAddress ? selectedAddress.latitude : null);
+    final lng = overrideLongitude ?? (hasConfirmedAddress ? selectedAddress.longitude : null);
+    if (lat == null || lng == null || (lat == 0.0 && lng == 0.0)) return;
+    lastResolvedLatitude = lat;
+    lastResolvedLongitude = lng;
+    final addrKey = '${lat.toStringAsFixed(4)},${lng.toStringAsFixed(4)}';
     final hasCached =
         _browseAddressKey == addrKey &&
         browseStores.isNotEmpty &&
@@ -1533,6 +1652,8 @@ class CustomerAppState extends ChangeNotifier {
         hasCached &&
         _lastBrowseFetchAt != null &&
         DateTime.now().difference(_lastBrowseFetchAt!) < const Duration(seconds: 45)) {
+      lastBrowseFetchSucceeded = true;
+      hasCompletedBrowseFetch = true;
       return;
     }
     final existing = _browseCatalogInFlight;
@@ -1548,19 +1669,23 @@ class CustomerAppState extends ChangeNotifier {
         notifyListeners();
       }
       try {
-        await fetchCategories();
+        // Fetch categories & nearby stores in parallel instead of sequentially.
+        final catFuture = fetchCategories(force: force);
         final storesRes = await apiClient.getNearbyStores(
-          latitude: selectedAddress.latitude,
-          longitude: selectedAddress.longitude,
+          latitude: lat,
+          longitude: lng,
           radiusKm: platformDeliveryRadiusKm,
           featuredOnly: false,
         );
         if (!storesRes.isSuccess || storesRes.data == null) {
+          await catFuture;
+          lastBrowseFetchSucceeded = false;
+          hasCompletedBrowseFetch = true;
           return;
         }
         final stores = List<GBStore>.from(storesRes.data!);
         final Map<String, List<GBProduct>> prods = {};
-        const batchSize = 4;
+        const batchSize = 6;
         for (var i = 0; i < stores.length; i += batchSize) {
           final chunk = stores.sublist(
             i,
@@ -1575,7 +1700,13 @@ class CustomerAppState extends ChangeNotifier {
             }),
           );
         }
-        cacheBrowseCatalog(stores, prods);
+        await catFuture;
+        lastBrowseFetchSucceeded = true;
+        hasCompletedBrowseFetch = true;
+        cacheBrowseCatalog(stores, prods, overrideAddressKey: addrKey);
+      } catch (_) {
+        lastBrowseFetchSucceeded = false;
+        hasCompletedBrowseFetch = true;
       } finally {
         isLoadingBrowseCatalog = false;
         if (identical(_browseCatalogInFlight, runFuture)) {
@@ -1588,12 +1719,35 @@ class CustomerAppState extends ChangeNotifier {
     return runFuture;
   }
 
-  Future<void> fetchCategories() async {
-    final res = await apiClient.getCategories();
-    if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
-      categories = res.data!;
-      notifyListeners();
+  Future<void> fetchCategories({bool force = false}) async {
+    if (!force &&
+        categories.isNotEmpty &&
+        _lastCategoriesFetchAt != null &&
+        DateTime.now().difference(_lastCategoriesFetchAt!) < const Duration(minutes: 5)) {
+      return;
     }
+    final inFlight = _categoriesFetchInFlight;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    late final Future<void> task;
+    task = () async {
+      try {
+        final res = await apiClient.getCategories();
+        if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+          categories = res.data!;
+          _lastCategoriesFetchAt = DateTime.now();
+          unawaited(_persistCategoriesCache(categories));
+          notifyListeners();
+        }
+      } finally {
+        if (identical(_categoriesFetchInFlight, task)) {
+          _categoriesFetchInFlight = null;
+        }
+      }
+    }();
+    _categoriesFetchInFlight = task;
+    return task;
   }
 
   bool hasCartStoreConflict(String storeId) => false;

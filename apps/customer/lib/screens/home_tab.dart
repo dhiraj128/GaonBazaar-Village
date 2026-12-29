@@ -9,6 +9,7 @@ import '../state/app_state.dart';
 import '../services/voice_service.dart';
 import '../services/verified_product_images.dart';
 import '../widgets/customer_catalog_helpers.dart';
+import '../widgets/service_checking_view.dart';
 import '../widgets/service_unreachable_view.dart';
 import 'categories_tab.dart';
 import 'store_details_screen.dart';
@@ -17,11 +18,19 @@ import 'map_picker_screen.dart';
 class HomeTab extends StatefulWidget {
   final Function(int) onTabChange;
   final String? featuredCollectionId;
+  final bool initialServiceCheckDone;
+  final double? initialResolvedLat;
+  final double? initialResolvedLng;
+  final VoidCallback? onRequestAddressChange;
 
   const HomeTab({
     super.key,
     required this.onTabChange,
     this.featuredCollectionId,
+    this.initialServiceCheckDone = false,
+    this.initialResolvedLat,
+    this.initialResolvedLng,
+    this.onRequestAddressChange,
   });
 
   @override
@@ -38,6 +47,10 @@ class _HomeTabState extends State<HomeTab> {
   bool _isLoading = true;
   bool _locationRequired = false;
   bool _networkError = false;
+  bool _appliedInitialCheck = false;
+  bool _checkingGpsPhase = true;
+  double? _lastResolvedLat;
+  double? _lastResolvedLng;
   DateTime? _lastHomeSyncAt;
   String _selectedCategory = 'All';
   String _selectedSubcategory = 'All';
@@ -253,18 +266,40 @@ class _HomeTabState extends State<HomeTab> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _loadHomeData(silent: _stores.isNotEmpty);
-    });
+    if (!widget.initialServiceCheckDone) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_appliedInitialCheck) {
+          _loadHomeData(silent: _stores.isNotEmpty);
+        }
+      });
+    }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final state = AppStateProvider.of(context);
+    if (widget.initialServiceCheckDone && !_appliedInitialCheck) {
+      _appliedInitialCheck = true;
+      final onlineStores =
+          state.browseStores.where((s) => s.isApproved && s.isOnline).toList();
+      _stores = onlineStores;
+      _products = onlineStores
+          .expand((st) => state.browseProductsByStore[st.id] ?? const <GBProduct>[])
+          .toList();
+      _lastResolvedLat = widget.initialResolvedLat ?? state.lastResolvedLatitude;
+      _lastResolvedLng = widget.initialResolvedLng ?? state.lastResolvedLongitude;
+      _locationRequired = false;
+      _networkError = !state.lastBrowseFetchSucceeded && onlineStores.isEmpty;
+      _isLoading = false;
+      _lastHomeSyncAt = DateTime.now();
+      return;
+    }
     if (_stores.isEmpty && state.hasCurrentBrowseCatalog && state.browseStores.isNotEmpty) {
       _stores = List<GBStore>.from(state.browseStores);
       _products = state.browseProductsByStore.values.expand((e) => e).toList();
+      _lastResolvedLat = state.selectedAddress.latitude;
+      _lastResolvedLng = state.selectedAddress.longitude;
       _locationRequired = false;
       _networkError = false;
       _isLoading = false;
@@ -317,6 +352,7 @@ class _HomeTabState extends State<HomeTab> {
     if (!silent || _stores.isEmpty) {
       setState(() {
         _isLoading = true;
+        _checkingGpsPhase = true;
         _locationRequired = false;
         _networkError = false;
       });
@@ -334,6 +370,11 @@ class _HomeTabState extends State<HomeTab> {
     if (state.hasConfirmedAddress) {
       lat = state.selectedAddress.latitude;
       lng = state.selectedAddress.longitude;
+    } else if (_lastResolvedLat != null &&
+        _lastResolvedLng != null &&
+        (_lastResolvedLat != 0.0 || _lastResolvedLng != 0.0)) {
+      lat = _lastResolvedLat;
+      lng = _lastResolvedLng;
     } else {
       try {
         final perm = await Geolocator.checkPermission();
@@ -360,55 +401,49 @@ class _HomeTabState extends State<HomeTab> {
       return;
     }
 
-    // Refresh data-driven categories & nearby approved stores dynamically
-    state.fetchCategories();
-    final storesRes = await state.apiClient.getNearbyStores(
-      latitude: lat,
-      longitude: lng,
-      radiusKm: state.platformDeliveryRadiusKm,
-      featuredOnly: false,
+    _lastResolvedLat = lat;
+    _lastResolvedLng = lng;
+    if (mounted && _checkingGpsPhase && _isLoading) {
+      setState(() => _checkingGpsPhase = false);
+    }
+
+    // Reuse shared in-flight/cached browse catalog fetch across Home + Categories (SWR, zero duplicate calls).
+    final hadStores = _stores.isNotEmpty || state.browseStores.isNotEmpty;
+    await state.refreshBrowseCatalogIfNeeded(
+      force: force,
+      overrideLatitude: lat,
+      overrideLongitude: lng,
     );
 
     if (!mounted) return;
-    if (storesRes.isSuccess && storesRes.data != null && storesRes.data!.isNotEmpty) {
-      final onlineStores = storesRes.data!.where((s) => s.isApproved && s.isOnline).toList();
-      state.cacheStores(onlineStores);
-      final List<GBProduct> merged = [];
-      final Map<String, List<GBProduct>> groupedByStore = {};
-      for (var i = 0; i < onlineStores.length; i += 10) {
-        final chunk = onlineStores.skip(i).take(10).toList();
-        final productResults = await Future.wait(
-          chunk.map((st) => state.apiClient.getStoreProducts(st.id)),
-        );
-        for (var idx = 0; idx < chunk.length; idx++) {
-          final prodsRes = productResults[idx];
-          if (prodsRes.isSuccess && prodsRes.data != null && prodsRes.data!.isNotEmpty) {
-            groupedByStore[chunk[idx].id] = prodsRes.data!;
-            merged.addAll(prodsRes.data!);
-          }
-        }
-      }
-      state.cacheBrowseCatalog(onlineStores, groupedByStore);
+    if (!state.lastBrowseFetchSucceeded && state.browseStores.isEmpty) {
+      setState(() {
+        _networkError = true;
+        _isLoading = false;
+      });
+    } else if (state.browseStores.isNotEmpty) {
+      final onlineStores = state.browseStores.where((s) => s.isApproved && s.isOnline).toList();
+      final merged = onlineStores
+          .expand((st) => state.browseProductsByStore[st.id] ?? const <GBProduct>[])
+          .toList();
       _lastHomeSyncAt = DateTime.now();
-      if (!mounted) return;
       setState(() {
         _stores = onlineStores;
         _products = merged;
         _networkError = false;
         _isLoading = false;
       });
-    } else if (storesRes.isSuccess) {
-      state.cacheBrowseCatalog(const [], const {});
+    } else if (!state.lastBrowseFetchSucceeded && hadStores) {
+      // Weak network failure: retain previously displayed stores/products instead of wiping blank.
+      setState(() {
+        _networkError = true;
+        _isLoading = false;
+      });
+    } else {
       setState(() {
         _stores = [];
         _products = [];
         _networkError = false;
-        _isLoading = false;
-      });
-    } else {
-      // Weak network failure: retain previously loaded stores/products instead of wiping UI blank
-      setState(() {
-        _networkError = true;
         _isLoading = false;
       });
     }
@@ -590,10 +625,14 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   void _openMapPickerAndReload() {
+    if (widget.onRequestAddressChange != null) {
+      widget.onRequestAddressChange!();
+      return;
+    }
     Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => const MapPickerScreen()))
         .then((_) {
-      if (mounted) _loadHomeData();
+      if (mounted) _loadHomeData(force: true);
     });
   }
 
@@ -1438,8 +1477,31 @@ class _HomeTabState extends State<HomeTab> {
     final headerGradTop = isDark ? GBColors.surfaceDark : CustomerPalette.homeHeaderTop;
     final headerGradBottom = isDark ? GBColors.surfaceDark : CustomerPalette.homeHeaderBottom;
 
+    final bool isCheckingInitial = _isLoading && _stores.isEmpty;
     final bool isServiceUnreachable =
         !_isLoading && !_locationRequired && !_networkError && _stores.isEmpty;
+    final bool hideHomeChrome =
+        isCheckingInitial ||
+        isServiceUnreachable ||
+        (_locationRequired && _stores.isEmpty) ||
+        (!_isLoading && _networkError && _stores.isEmpty);
+
+    final double? resolvedKeyLat = _lastResolvedLat ??
+        (state.hasConfirmedAddress ? state.selectedAddress.latitude : state.lastResolvedLatitude);
+    final double? resolvedKeyLng = _lastResolvedLng ??
+        (state.hasConfirmedAddress ? state.selectedAddress.longitude : state.lastResolvedLongitude);
+    final String unreachableLocationKey =
+        (resolvedKeyLat != null && resolvedKeyLng != null)
+            ? '${resolvedKeyLat.toStringAsFixed(4)},${resolvedKeyLng.toStringAsFixed(4)}'
+            : 'current_pin';
+
+    if (isCheckingInitial) {
+      return ServiceCheckingView(
+        phase: _checkingGpsPhase
+            ? ServiceCheckPhase.checkingLocation
+            : ServiceCheckPhase.checkingStores,
+      );
+    }
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
@@ -1460,7 +1522,7 @@ class _HomeTabState extends State<HomeTab> {
                 child: CustomScrollView(
                   slivers: [
                     // 2 & 3. Delivery Location Row + Search Bar inside Deep-Green Hero Band
-                    if (!isServiceUnreachable)
+                    if (!hideHomeChrome)
                       SliverToBoxAdapter(
                       child: Container(
                         decoration: BoxDecoration(
@@ -1614,7 +1676,7 @@ class _HomeTabState extends State<HomeTab> {
                     ),
 
                     // 4. Compact Horizontal Quick-Filter Capsule Category Strip (Starts with All)
-                    if (!isServiceUnreachable)
+                    if (!hideHomeChrome)
                       SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.only(top: 10, bottom: 6),
@@ -1769,9 +1831,7 @@ class _HomeTabState extends State<HomeTab> {
                     else if (isServiceUnreachable)
                       SliverToBoxAdapter(
                         child: ServiceUnreachableView(
-                          locationKey: state.hasConfirmedAddress
-                              ? '${state.selectedAddress.latitude.toStringAsFixed(4)},${state.selectedAddress.longitude.toStringAsFixed(4)}'
-                              : 'current_pin',
+                          locationKey: unreachableLocationKey,
                           onChangeAddress: _openMapPickerAndReload,
                         ),
                       )

@@ -108,7 +108,9 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
         state.setAuth(user, token, refreshToken: refreshToken);
 
         Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const MainNavScreen()),
+          MaterialPageRoute(
+            builder: (_) => const MainNavScreen(startWithServiceCheck: true),
+          ),
           (route) => false,
         );
       } else {

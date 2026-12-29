@@ -1,18 +1,35 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:localization/localization.dart';
 import '../state/app_state.dart';
 import '../widgets/customer_catalog_helpers.dart';
+import '../widgets/service_checking_view.dart';
 import 'home_tab.dart';
 import 'categories_tab.dart';
 import 'ai_assistant_tab.dart';
 import 'cart_tab.dart';
 import 'account_tab.dart';
+import 'map_picker_screen.dart';
 import 'phone_auth_screen.dart';
 
+enum _StartupServiceStatus {
+  checkingLocation,
+  checkingStores,
+  ready,
+  unreachable,
+  locationCancelled,
+  networkError,
+}
+
 class MainNavScreen extends StatefulWidget {
-  const MainNavScreen({super.key});
+  final bool startWithServiceCheck;
+
+  const MainNavScreen({
+    super.key,
+    this.startWithServiceCheck = false,
+  });
 
   @override
   State<MainNavScreen> createState() => _MainNavScreenState();
@@ -21,24 +38,58 @@ class MainNavScreen extends StatefulWidget {
 class _MainNavScreenState extends State<MainNavScreen> {
   int _currentIndex = 0;
   bool _redirectingToAuth = false;
+  bool _didInitServiceGate = false;
+  bool _checkInFlight = false;
+  bool _isMapPickerOpen = false;
+  bool _notificationsStarted = false;
+  _StartupServiceStatus _serviceStatus = _StartupServiceStatus.checkingLocation;
+  double? _resolvedLat;
+  double? _resolvedLng;
   bool _boloActive = false;
   String _boloStatusLabel = '';
   VoidCallback? _boloEndCallback;
   Timer? _notifPollTimer;
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final state = AppStateProvider.of(context);
-      state.requestNotificationPermissionIfNeeded();
-      state.fetchNotifications();
-      _notifPollTimer?.cancel();
-      _notifPollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-        if (!mounted || !state.isAuthenticated) return;
-        state.fetchNotifications();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_didInitServiceGate) return;
+    _didInitServiceGate = true;
+
+    final state = AppStateProvider.of(context);
+    final hasSession = !state.isInitialized ||
+        state.currentUser != null ||
+        (state.authToken ?? '').trim().isNotEmpty ||
+        (state.refreshToken ?? '').trim().isNotEmpty;
+    if (!hasSession) {
+      return;
+    }
+
+    final cachedOnlineStores = state.browseStores
+        .where((s) => s.isApproved && s.isOnline)
+        .toList();
+    if (!widget.startWithServiceCheck &&
+        state.hasCurrentBrowseCatalog &&
+        cachedOnlineStores.isNotEmpty) {
+      _resolvedLat = state.selectedAddress.latitude;
+      _resolvedLng = state.selectedAddress.longitude;
+      _serviceStatus = _StartupServiceStatus.ready;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _ensureNotificationsStarted(state);
       });
+      return;
+    }
+
+    _serviceStatus = state.hasConfirmedAddress
+        ? _StartupServiceStatus.checkingStores
+        : _StartupServiceStatus.checkingLocation;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _runServiceCheck(
+          force: widget.startWithServiceCheck,
+          trySavedAddressesFirst: true,
+        );
+      }
     });
   }
 
@@ -46,6 +97,178 @@ class _MainNavScreenState extends State<MainNavScreen> {
   void dispose() {
     _notifPollTimer?.cancel();
     super.dispose();
+  }
+
+  void _ensureNotificationsStarted(CustomerAppState state) {
+    if (_notificationsStarted) return;
+    _notificationsStarted = true;
+    state.requestNotificationPermissionIfNeeded();
+    state.fetchNotifications();
+    _notifPollTimer?.cancel();
+    _notifPollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!mounted || !state.isAuthenticated) return;
+      state.fetchNotifications();
+    });
+  }
+
+  Future<({double lat, double lng})?> _resolveCurrentGpsPosition() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled()
+          .timeout(const Duration(seconds: 3), onTimeout: () => false);
+      if (!serviceEnabled) return null;
+
+      var permission = await Geolocator.checkPermission()
+          .timeout(const Duration(seconds: 3), onTimeout: () => LocationPermission.denied);
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission()
+            .timeout(const Duration(seconds: 12), onTimeout: () => LocationPermission.denied);
+      }
+      if (permission != LocationPermission.whileInUse &&
+          permission != LocationPermission.always) {
+        return null;
+      }
+
+      Position? pos;
+      try {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+            timeLimit: Duration(seconds: 7),
+          ),
+        );
+      } catch (_) {
+        try {
+          pos = await Geolocator.getLastKnownPosition()
+              .timeout(const Duration(seconds: 2), onTimeout: () => null);
+        } catch (_) {
+          pos = null;
+        }
+      }
+
+      if (pos == null) return null;
+      if ((pos.latitude == 0.0 && pos.longitude == 0.0) ||
+          pos.latitude.isNaN ||
+          pos.longitude.isNaN) {
+        return null;
+      }
+      return (lat: pos.latitude, lng: pos.longitude);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _openMapPickerFallback({required bool keepCurrentOnCancel}) async {
+    if (_isMapPickerOpen || !mounted) return;
+    _isMapPickerOpen = true;
+    final state = AppStateProvider.of(context);
+    final prevLat = state.hasConfirmedAddress ? state.selectedAddress.latitude : null;
+    final prevLng = state.hasConfirmedAddress ? state.selectedAddress.longitude : null;
+    bool? picked;
+    try {
+      picked = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(builder: (_) => const MapPickerScreen()),
+      );
+    } finally {
+      _isMapPickerOpen = false;
+    }
+    if (!mounted) return;
+
+    final nowHasAddress = state.hasConfirmedAddress;
+    final addressChanged = nowHasAddress &&
+        (prevLat != state.selectedAddress.latitude ||
+            prevLng != state.selectedAddress.longitude);
+
+    if (picked == true || addressChanged || (!keepCurrentOnCancel && nowHasAddress)) {
+      await _runServiceCheck(force: true, trySavedAddressesFirst: false);
+    } else if (!keepCurrentOnCancel) {
+      setState(() => _serviceStatus = _StartupServiceStatus.locationCancelled);
+    }
+  }
+
+  Future<void> _runServiceCheck({
+    bool force = false,
+    bool trySavedAddressesFirst = false,
+  }) async {
+    if (_checkInFlight || !mounted) return;
+    final state = AppStateProvider.of(context);
+    final hasSession = !state.isInitialized ||
+        state.currentUser != null ||
+        (state.authToken ?? '').trim().isNotEmpty ||
+        (state.refreshToken ?? '').trim().isNotEmpty;
+    if (!hasSession) return;
+
+    _checkInFlight = true;
+    try {
+      double? lat;
+      double? lng;
+
+      if (state.hasConfirmedAddress) {
+        lat = state.selectedAddress.latitude;
+        lng = state.selectedAddress.longitude;
+      } else {
+        if (mounted && _serviceStatus != _StartupServiceStatus.checkingLocation) {
+          setState(() => _serviceStatus = _StartupServiceStatus.checkingLocation);
+        }
+
+        if (trySavedAddressesFirst && (state.authToken ?? '').trim().isNotEmpty) {
+          try {
+            await state.fetchAddresses().timeout(
+                  const Duration(seconds: 3),
+                  onTimeout: () {},
+                );
+          } catch (_) {}
+          if (!mounted) return;
+          if (state.hasConfirmedAddress) {
+            lat = state.selectedAddress.latitude;
+            lng = state.selectedAddress.longitude;
+          }
+        }
+
+        if (lat == null || lng == null) {
+          final gps = await _resolveCurrentGpsPosition();
+          if (!mounted) return;
+          if (gps == null) {
+            _checkInFlight = false;
+            await _openMapPickerFallback(keepCurrentOnCancel: false);
+            return;
+          }
+          lat = gps.lat;
+          lng = gps.lng;
+        }
+      }
+
+      if (!mounted) return;
+      _resolvedLat = lat;
+      _resolvedLng = lng;
+      setState(() => _serviceStatus = _StartupServiceStatus.checkingStores);
+
+      if (force || !state.launchOfferActive) {
+        state.fetchAppConfig();
+      }
+
+      await state.refreshBrowseCatalogIfNeeded(
+        force: force,
+        overrideLatitude: lat,
+        overrideLongitude: lng,
+      );
+      if (!mounted) return;
+
+      if (!state.lastBrowseFetchSucceeded) {
+        setState(() => _serviceStatus = _StartupServiceStatus.networkError);
+      } else {
+        final onlineStores = state.browseStores
+            .where((s) => s.isApproved && s.isOnline)
+            .toList();
+        setState(() {
+          _serviceStatus = onlineStores.isNotEmpty
+              ? _StartupServiceStatus.ready
+              : _StartupServiceStatus.unreachable;
+        });
+      }
+      _ensureNotificationsStarted(state);
+    } finally {
+      _checkInFlight = false;
+    }
   }
 
   void _onTabChange(int index) {
@@ -87,11 +310,43 @@ class _MainNavScreenState extends State<MainNavScreen> {
         );
       });
     }
+
+    if (_serviceStatus == _StartupServiceStatus.checkingLocation ||
+        _serviceStatus == _StartupServiceStatus.checkingStores) {
+      return ServiceCheckingView(
+        phase: _serviceStatus == _StartupServiceStatus.checkingStores
+            ? ServiceCheckPhase.checkingStores
+            : ServiceCheckPhase.checkingLocation,
+      );
+    }
+
+    if (_serviceStatus == _StartupServiceStatus.locationCancelled) {
+      return ServiceLocationPromptView(
+        onSelectOnMap: () => _openMapPickerFallback(keepCurrentOnCancel: false),
+        onRetryGps: () => _runServiceCheck(force: true, trySavedAddressesFirst: false),
+      );
+    }
+
+    if (_serviceStatus == _StartupServiceStatus.networkError) {
+      return ServiceLocationPromptView(
+        isNetworkError: true,
+        onSelectOnMap: () => _openMapPickerFallback(keepCurrentOnCancel: true),
+        onRetryGps: () => _runServiceCheck(force: true, trySavedAddressesFirst: false),
+      );
+    }
+
     final loc = GBLocalizations.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final tabs = [
-      HomeTab(onTabChange: _onTabChange),
+      HomeTab(
+        onTabChange: _onTabChange,
+        initialServiceCheckDone: true,
+        initialResolvedLat: _resolvedLat,
+        initialResolvedLng: _resolvedLng,
+        onRequestAddressChange: () =>
+            _openMapPickerFallback(keepCurrentOnCancel: true),
+      ),
       CategoriesTab(onTabChange: _onTabChange),
       AiAssistantTab(
         active: _currentIndex == 2,
