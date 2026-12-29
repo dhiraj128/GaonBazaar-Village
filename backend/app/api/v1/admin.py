@@ -10,8 +10,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Res
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy.orm import selectinload
-from sqlalchemy import or_, and_, func
+from sqlalchemy.orm import load_only, selectinload
+from sqlalchemy import case, or_, and_, func
 
 from app.db.session import get_db, AsyncSessionLocal
 from app.models.base import (
@@ -2252,49 +2252,112 @@ async def reject_kyc_application(
         raise HTTPException(status_code=400, detail="Invalid applicant_type. Must be 'vendor' or 'runner'")
 
 
+def _sql_scope_clause(model_cls, scope: str, *, reviewer_ids=(), reviewer_prefix: str = "rev_play_"):
+    """Translate admin scope (production | pilot | sandbox | all) directly into SQL WHERE clauses."""
+    mode = (scope or "production").strip().lower()
+    if mode == "all":
+        return None
+    is_pilot_expr = or_(model_cls.is_pilot == True, model_cls.id.like("PILOT_%"))
+    rev_checks = [model_cls.id.like(f"{reviewer_prefix}%")]
+    if reviewer_ids:
+        rev_checks.append(model_cls.id.in_(list(reviewer_ids)))
+    is_rev_expr = or_(*rev_checks)
+    if mode == "sandbox":
+        return is_rev_expr
+    if mode == "pilot":
+        return and_(~is_rev_expr, is_pilot_expr)
+    return and_(~is_rev_expr, or_(model_cls.is_pilot == False, model_cls.is_pilot.is_(None)), ~model_cls.id.like("PILOT_%"))
+
+
 # Active Directory & User Suspension
 @router.get("/users/directory")
 async def get_active_directory(
+    response: Response,
     query: Optional[str] = None,
     role: Optional[str] = None,
     verification_status: Optional[str] = None,
     scope: str = Query("production", description="production | pilot | sandbox | all"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
     """
-    Active Directory: Searchable database of all Users with distinct account activation,
-    application approval, and KYC document verification statuses.
+    Active Directory: Paginated, searchable database of Users with lightweight column projection
+    and grouped order counts (never loads full User.orders / User.addresses / saved bank blobs).
     """
-    stmt = select(User).options(
-        selectinload(User.store),
-        selectinload(User.runner),
-        selectinload(User.orders),
-        selectinload(User.addresses),
-    )
+    from app.services.play_reviewer import REVIEWER_USER_IDS, REVIEWER_USER_PREFIX
+
+    filters = []
+    scope_clause = _sql_scope_clause(User, scope, reviewer_ids=REVIEWER_USER_IDS, reviewer_prefix=REVIEWER_USER_PREFIX)
+    if scope_clause is not None:
+        filters.append(scope_clause)
     if role:
-        stmt = stmt.where(User.role == role)
+        filters.append(User.role == role)
     if query:
         q = f"%{query.strip()}%"
-        stmt = stmt.where(or_(User.name.ilike(q), User.phone.ilike(q), User.id.ilike(q)))
+        filters.append(or_(User.name.ilike(q), User.phone.ilike(q), User.id.ilike(q)))
 
-    res = await db.execute(stmt)
-    users = [
-        u for u in res.scalars().all()
-        if is_admin_scope_match(scope, target_is_rev=is_reviewer_user_id(u.id), target_is_pilot=is_pilot_record(u))
-    ]
+    vf = (verification_status or "").strip().lower()
+    stmt = (
+        select(User)
+        .options(
+            load_only(
+                User.id,
+                User.name,
+                User.phone,
+                User.role,
+                User.is_active,
+                User.is_pilot,
+                User.primary_village,
+                User.kyc_status,
+                User.aadhaar_data,
+                User.created_at,
+            ),
+            selectinload(User.store),
+            selectinload(User.runner),
+        )
+        .where(*filters)
+        .order_by(User.created_at.desc(), User.id.asc())
+    )
+
+    if vf and vf != "all":
+        res = await db.execute(stmt.limit(500))
+        all_candidates = [
+            u for u in res.scalars().all()
+            if is_admin_scope_match(scope, target_is_rev=is_reviewer_user_id(u.id), target_is_pilot=is_pilot_record(u))
+        ]
+    else:
+        total_count = int((await db.execute(select(func.count(User.id)).where(*filters))).scalar() or 0)
+        res = await db.execute(stmt.limit(limit).offset(offset))
+        users = res.scalars().all()
+        all_candidates = None
+
+    iter_users = all_candidates if all_candidates is not None else users
     target_ids: set[str] = set()
-    for u in users:
+    user_ids: list[str] = []
+    for u in iter_users:
+        user_ids.append(u.id)
         target_ids.add(u.id)
         if u.store:
             target_ids.add(u.store.id)
         if u.runner:
             target_ids.add(u.runner.id)
-    history_map = await _load_kyc_history_by_targets(db, target_ids)
 
-    vf = (verification_status or "").strip().lower()
+    history_map = await _load_kyc_history_by_targets(db, target_ids)
+    orders_count_map: Dict[str, int] = {}
+    if user_ids:
+        oc_rows = (
+            await db.execute(
+                select(Order.customer_id, func.count(Order.id))
+                .where(Order.customer_id.in_(user_ids))
+                .group_by(Order.customer_id)
+            )
+        ).all()
+        orders_count_map = {str(cid): int(cnt or 0) for cid, cnt in oc_rows}
+
     results = []
-    for u in users:
+    for u in iter_users:
         partner_id = None
         partner_type = None
         display_name = u.name or "User"
@@ -2386,9 +2449,17 @@ async def get_active_directory(
             "rejected_at": dec["rejected_at"],
             "rejected_by_name": dec["rejected_by_name"],
             "history_count": dec["history_count"],
-            "orders_count": len(u.orders) if u.orders else 0,
+            "orders_count": orders_count_map.get(u.id, 0),
             "created_at": u.created_at.isoformat() if u.created_at else None,
         })
+
+    if vf and vf != "all":
+        total_count = len(results)
+        results = results[offset:offset + limit]
+    response.headers["X-Total-Count"] = str(total_count)
+    response.headers["X-Limit"] = str(limit)
+    response.headers["X-Offset"] = str(offset)
+    response.headers["X-Has-More"] = "true" if (offset + len(results)) < total_count else "false"
     return results
 
 
@@ -2626,15 +2697,36 @@ async def toggle_user_suspension(
 # Backwards compatible vendor/runner list endpoints
 @router.get("/vendors")
 async def get_all_vendors(
+    response: Response,
     scope: str = Query("production", description="production | pilot | sandbox | all"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin),
 ):
-    res = await db.execute(select(Store).options(selectinload(Store.owner)))
-    return [
-        s for s in res.scalars().all()
-        if is_admin_scope_match(scope, target_is_rev=is_reviewer_store_id(s.id), target_is_pilot=is_pilot_record(s))
-    ]
+    from app.services.play_reviewer import REVIEWER_STORE_IDS, REVIEWER_USER_PREFIX
+
+    sc = _sql_scope_clause(Store, scope, reviewer_ids=REVIEWER_STORE_IDS, reviewer_prefix=REVIEWER_USER_PREFIX)
+    where_clauses = [sc] if sc is not None else []
+    total_count = int((await db.execute(select(func.count(Store.id)).where(*where_clauses))).scalar() or 0)
+    res = await db.execute(
+        select(Store)
+        .options(
+            selectinload(Store.owner).load_only(
+                User.id, User.phone, User.name, User.role, User.is_active, User.kyc_status, User.payout_account_verified
+            )
+        )
+        .where(*where_clauses)
+        .order_by(Store.created_at.desc(), Store.id.asc())
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = res.scalars().all()
+    response.headers["X-Total-Count"] = str(total_count)
+    response.headers["X-Limit"] = str(limit)
+    response.headers["X-Offset"] = str(offset)
+    response.headers["X-Has-More"] = "true" if (offset + len(rows)) < total_count else "false"
+    return rows
 
 
 @router.get("/vendors/pending")
@@ -2731,15 +2823,36 @@ async def reject_vendor_legacy(store_id: str, db: AsyncSession = Depends(get_db)
 
 @router.get("/runners")
 async def get_all_runners(
+    response: Response,
     scope: str = Query("production", description="production | pilot | sandbox | all"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin),
 ):
-    res = await db.execute(select(Runner).options(selectinload(Runner.user)))
-    return [
-        r for r in res.scalars().all()
-        if is_admin_scope_match(scope, target_is_rev=is_reviewer_runner_id(r.id), target_is_pilot=is_pilot_record(r))
-    ]
+    from app.services.play_reviewer import REVIEWER_RUNNER_IDS, REVIEWER_USER_PREFIX
+
+    sc = _sql_scope_clause(Runner, scope, reviewer_ids=REVIEWER_RUNNER_IDS, reviewer_prefix=REVIEWER_USER_PREFIX)
+    where_clauses = [sc] if sc is not None else []
+    total_count = int((await db.execute(select(func.count(Runner.id)).where(*where_clauses))).scalar() or 0)
+    res = await db.execute(
+        select(Runner)
+        .options(
+            selectinload(Runner.user).load_only(
+                User.id, User.phone, User.name, User.role, User.is_active, User.kyc_status, User.payout_account_verified
+            )
+        )
+        .where(*where_clauses)
+        .order_by(Runner.created_at.desc(), Runner.id.asc())
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = res.scalars().all()
+    response.headers["X-Total-Count"] = str(total_count)
+    response.headers["X-Limit"] = str(limit)
+    response.headers["X-Offset"] = str(offset)
+    response.headers["X-Has-More"] = "true" if (offset + len(rows)) < total_count else "false"
+    return rows
 
 @router.get("/runners/pending")
 async def get_pending_runners(
@@ -2767,41 +2880,52 @@ async def reject_runner_legacy(runner_id: str, db: AsyncSession = Depends(get_db
 # ---------------------------------------------------------
 @router.get("/orders")
 async def get_all_orders(
+    response: Response,
     include_unconfirmed: bool = False,
     scope: str = Query("production", description="production | pilot | sandbox | all"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin),
 ):
     """
-    Live Order Feed: Columns: Order ID, Customer, Vendor, Runner, Status, Timer, Amount.
-    Excludes unpaid/unconfirmed ONLINE payment attempts by default.
+    Live Order Feed: Paginated. Excludes unpaid/unconfirmed ONLINE payment attempts by default.
     """
+    from app.services.play_reviewer import REVIEWER_ORDER_PREFIX
+
+    where_clauses = []
+    sc = _sql_scope_clause(Order, scope, reviewer_prefix=REVIEWER_ORDER_PREFIX)
+    if sc is not None:
+        where_clauses.append(sc)
+    if not include_unconfirmed:
+        where_clauses.append(
+            (Order.payment_method == "COD") | (Order.payment_status.in_(("PAID", "REFUNDED", "PARTIALLY_REFUNDED")))
+        )
+    total_count = int((await db.execute(select(func.count(Order.id)).where(*where_clauses))).scalar() or 0)
     stmt = (
         select(Order)
         .options(
             selectinload(Order.items),
-            selectinload(Order.store),
-            selectinload(Order.runner).selectinload(Runner.user),
-            selectinload(Order.customer),
-            selectinload(Order.delivery_address)
+            selectinload(Order.store).load_only(Store.id, Store.shop_name),
+            selectinload(Order.runner).load_only(Runner.id, Runner.full_name, Runner.user_id).selectinload(Runner.user).load_only(User.id, User.phone, User.name),
+            selectinload(Order.customer).load_only(User.id, User.name, User.phone),
+            selectinload(Order.delivery_address),
         )
+        .where(*where_clauses)
+        .order_by(Order.placed_at.desc(), Order.id.asc())
+        .limit(limit)
+        .offset(offset)
     )
-    if not include_unconfirmed:
-        stmt = stmt.where(
-            (Order.payment_method == "COD") | (Order.payment_status.in_(("PAID", "REFUNDED", "PARTIALLY_REFUNDED")))
-        )
-    res = await db.execute(stmt.order_by(Order.placed_at.desc()))
+    res = await db.execute(stmt)
     orders = res.scalars().all()
+    response.headers["X-Total-Count"] = str(total_count)
+    response.headers["X-Limit"] = str(limit)
+    response.headers["X-Offset"] = str(offset)
+    response.headers["X-Has-More"] = "true" if (offset + len(orders)) < total_count else "false"
     results = []
     now = datetime.now(timezone.utc)
 
     for o in orders:
-        if not is_admin_scope_match(
-            scope,
-            target_is_rev=is_reviewer_order_id(o.id),
-            target_is_pilot=is_pilot_record(o),
-        ):
-            continue
         p_at = o.placed_at
         if p_at and p_at.tzinfo is None:
             p_at = p_at.replace(tzinfo=timezone.utc)
@@ -5522,6 +5646,9 @@ async def update_master_catalog_item(
 
     await db.commit()
     await db.refresh(cat_item)
+    from app.api.v1.stores import invalidate_global_catalog_cache, invalidate_store_products_cache
+    invalidate_global_catalog_cache()
+    invalidate_store_products_cache()
     return serialize_global_catalog_item(cat_item)
 
 
@@ -5564,38 +5691,63 @@ async def get_catalog_image_issues(
 
 @router.get("/vendor-products/pending")
 async def get_pending_vendor_products(
+    response: Response,
     status_filter: str = Query("pending_review", description="pending_review, rejected, approved, or all"),
     scope: str = Query("production", description="production | pilot | sandbox | all"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
+    from app.services.play_reviewer import REVIEWER_STORE_IDS, REVIEWER_USER_PREFIX
+
+    where_clauses = []
+    sc = _sql_scope_clause(Store, scope, reviewer_ids=REVIEWER_STORE_IDS, reviewer_prefix=REVIEWER_USER_PREFIX)
+    if sc is not None:
+        where_clauses.append(sc)
+    flt = (status_filter or "pending_review").strip().lower()
+    if flt != "all":
+        if flt in ("pending_review", "pending_approval", "pending"):
+            where_clauses.append(func.lower(StoreProduct.approval_status).in_(["pending_review", "pending_approval"]))
+        elif flt == "approved":
+            where_clauses.append(func.lower(StoreProduct.approval_status) == "approved")
+        elif flt == "rejected":
+            where_clauses.append(func.lower(StoreProduct.approval_status) == "rejected")
+        else:
+            where_clauses.append(func.lower(StoreProduct.approval_status) == flt)
+
+    total_count = int(
+        (
+            await db.execute(
+                select(func.count(StoreProduct.id))
+                .join(Store, StoreProduct.store_id == Store.id)
+                .where(*where_clauses)
+            )
+        ).scalar()
+        or 0
+    )
     stmt = (
         select(StoreProduct, Store)
         .join(Store, StoreProduct.store_id == Store.id)
         .options(selectinload(StoreProduct.global_item))
+        .where(*where_clauses)
+        .order_by(StoreProduct.id.asc())
+        .limit(limit)
+        .offset(offset)
     )
-    flt = (status_filter or "pending_review").strip().lower()
-    if flt != "all":
-        if flt in ("pending_review", "pending_approval", "pending"):
-            stmt = stmt.where(func.lower(StoreProduct.approval_status).in_(["pending_review", "pending_approval"]))
-        elif flt == "approved":
-            stmt = stmt.where(func.lower(StoreProduct.approval_status) == "approved")
-        elif flt == "rejected":
-            stmt = stmt.where(func.lower(StoreProduct.approval_status) == "rejected")
-        else:
-            stmt = stmt.where(func.lower(StoreProduct.approval_status) == flt)
-
     res = await db.execute(stmt)
     rows = []
     for sp, st in res.all():
-        if not is_admin_scope_match(scope, target_is_rev=is_reviewer_store_id(st.id), target_is_pilot=is_pilot_record(st)):
-            continue
         item = serialize_store_product(sp)
         item["shop_name"] = st.shop_name
         item["owner_name"] = st.owner_name
         item["require_full_product_review"] = bool(getattr(st, "require_full_product_review", False))
         item["is_pilot"] = is_pilot_record(st) or is_pilot_record(sp)
         rows.append(item)
+    response.headers["X-Total-Count"] = str(total_count)
+    response.headers["X-Limit"] = str(limit)
+    response.headers["X-Offset"] = str(offset)
+    response.headers["X-Has-More"] = "true" if (offset + len(rows)) < total_count else "false"
     return rows
 
 
@@ -5723,6 +5875,10 @@ async def review_vendor_product(
     ))
     await db.commit()
     await db.refresh(sp)
+    from app.api.v1.stores import invalidate_global_catalog_cache, invalidate_store_products_cache
+    invalidate_store_products_cache(sp.store_id)
+    if promoted_catalog_id:
+        invalidate_global_catalog_cache()
 
     out = serialize_store_product(sp)
     out["promoted_catalog_id"] = promoted_catalog_id
@@ -6082,6 +6238,9 @@ async def delete_master_catalog_item(
 
     await db.delete(cat_item)
     await db.commit()
+    from app.api.v1.stores import invalidate_global_catalog_cache, invalidate_store_products_cache
+    invalidate_global_catalog_cache()
+    invalidate_store_products_cache()
     return {"message": f"Catalog item {item_id} deleted successfully"}
 
 
@@ -6586,20 +6745,80 @@ async def update_ticket_status(
 
 @router.get("/customers")
 async def get_all_customers(
+    response: Response,
     scope: str = Query("production", description="production | pilot | sandbox | all"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin),
 ):
+    from app.services.play_reviewer import REVIEWER_USER_IDS, REVIEWER_USER_PREFIX
+
+    where_clauses = [User.role == "customer"]
+    sc = _sql_scope_clause(User, scope, reviewer_ids=REVIEWER_USER_IDS, reviewer_prefix=REVIEWER_USER_PREFIX)
+    if sc is not None:
+        where_clauses.append(sc)
+    total_count = int((await db.execute(select(func.count(User.id)).where(*where_clauses))).scalar() or 0)
     res = await db.execute(
-        select(User).options(selectinload(User.addresses), selectinload(User.orders)).where(User.role == "customer")
+        select(User)
+        .options(
+            load_only(
+                User.id,
+                User.phone,
+                User.name,
+                User.preferred_language,
+                User.is_active,
+                User.is_pilot,
+                User.consecutive_abusive_cancels,
+                User.cod_disabled,
+                User.cod_disabled_reason,
+                User.cod_disabled_at,
+                User.ordering_restricted,
+                User.ordering_restriction_type,
+                User.ordering_restriction_reason,
+                User.ordering_restricted_until,
+                User.warnings_count,
+                User.created_at,
+            )
+        )
+        .where(*where_clauses)
+        .order_by(User.created_at.desc(), User.id.asc())
+        .limit(limit)
+        .offset(offset)
     )
     users = res.scalars().all()
+    user_ids = [u.id for u in users]
+    addr_counts: Dict[str, int] = {}
+    order_stats: Dict[str, tuple[int, int, int]] = {}
+    if user_ids:
+        a_rows = (
+            await db.execute(
+                select(Address.user_id, func.count(Address.id))
+                .where(Address.user_id.in_(user_ids))
+                .group_by(Address.user_id)
+            )
+        ).all()
+        addr_counts = {str(uid): int(cnt or 0) for uid, cnt in a_rows}
+        o_rows = (
+            await db.execute(
+                select(
+                    Order.customer_id,
+                    func.count(Order.id),
+                    func.sum(case((func.upper(Order.status) == "DELIVERED", 1), else_=0)),
+                    func.sum(case((func.upper(Order.status) == "CANCELLED", 1), else_=0)),
+                )
+                .where(Order.customer_id.in_(user_ids))
+                .group_by(Order.customer_id)
+            )
+        ).all()
+        order_stats = {
+            str(cid): (int(tot or 0), int(deliv or 0), int(canc or 0))
+            for cid, tot, deliv, canc in o_rows
+        }
+
     results = []
     for u in users:
-        if not is_admin_scope_match(scope, target_is_rev=is_reviewer_user_id(u.id), target_is_pilot=is_pilot_record(u)):
-            continue
-        cancels = sum(1 for o in (u.orders or []) if str(getattr(o, "status", "")).upper() == "CANCELLED")
-        delivered = sum(1 for o in (u.orders or []) if str(getattr(o, "status", "")).upper() == "DELIVERED")
+        tot_ord, delivered, cancels = order_stats.get(u.id, (0, 0, 0))
         results.append({
             "id": u.id,
             "phone": u.phone,
@@ -6607,8 +6826,8 @@ async def get_all_customers(
             "preferred_language": u.preferred_language,
             "is_active": u.is_active,
             "is_pilot": is_pilot_record(u),
-            "addresses_count": len(u.addresses),
-            "orders_count": len(u.orders),
+            "addresses_count": addr_counts.get(u.id, 0),
+            "orders_count": tot_ord,
             "delivered_orders_count": delivered,
             "cancelled_orders_count": cancels,
             "consecutive_abusive_cancels": int(getattr(u, "consecutive_abusive_cancels", 0) or 0),
@@ -6622,6 +6841,10 @@ async def get_all_customers(
             "warnings_count": int(getattr(u, "warnings_count", 0) or 0),
             "created_at": u.created_at.isoformat() if u.created_at else None
         })
+    response.headers["X-Total-Count"] = str(total_count)
+    response.headers["X-Limit"] = str(limit)
+    response.headers["X-Offset"] = str(offset)
+    response.headers["X-Has-More"] = "true" if (offset + len(results)) < total_count else "false"
     return results
 
 

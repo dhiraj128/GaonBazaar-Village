@@ -1,5 +1,7 @@
+import asyncio
 import hashlib
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Any
 from jose import jwt, JWTError
@@ -7,7 +9,8 @@ from passlib.context import CryptContext
 from fastapi import HTTPException, status, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials, APIKeyHeader
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, literal
+from sqlalchemy import select, or_
+from sqlalchemy.orm import load_only
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.base import User, RevokedToken
@@ -30,11 +33,99 @@ def get_password_hash(password: str) -> str:
 REVOKED_TOKENS: set = set()
 REVOKED_USER_IDS: set = set()
 
+# In-memory TTL caches to eliminate per-request Postgres egress on revoked_tokens & users
+_REVOKED_TOKEN_HASHES: set = set()
+_REVOKED_CACHE_LOADED: bool = False
+_REVOKED_CACHE_REFRESHED_AT: float = 0.0
+REVOKED_CACHE_TTL_SEC: float = 60.0
+_REVOKED_CACHE_ERROR_BACKOFF_SEC: float = 5.0
+_REVOKED_CACHE_LOCK_BY_LOOP: dict = {}
+
+_USER_ACTIVE_CACHE: dict = {}  # user_id -> (expires_at_mono, Optional[bool])
+USER_ACTIVE_CACHE_TTL_SEC: float = 30.0
+_USER_ACTIVE_CACHE_MAX_SIZE: int = 1024
+
+_ADMIN_USER_CACHE: dict = {}  # f"{user_id}|{phone}" -> (expires_at_mono, Optional[dict])
+ADMIN_USER_CACHE_TTL_SEC: float = 30.0
+_ADMIN_USER_CACHE_MAX_SIZE: int = 128
+
+def _get_revoked_cache_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _REVOKED_CACHE_LOCK_BY_LOOP.get(id(loop))
+    if lock is None:
+        if len(_REVOKED_CACHE_LOCK_BY_LOOP) > 16:
+            _REVOKED_CACHE_LOCK_BY_LOOP.clear()
+        lock = asyncio.Lock()
+        _REVOKED_CACHE_LOCK_BY_LOOP[id(loop)] = lock
+    return lock
+
+def invalidate_revoked_tokens_cache() -> None:
+    """Force the next auth check to reload active revoked token hashes from Postgres."""
+    global _REVOKED_CACHE_LOADED, _REVOKED_CACHE_REFRESHED_AT
+    _REVOKED_CACHE_LOADED = False
+    _REVOKED_CACHE_REFRESHED_AT = 0.0
+    _REVOKED_TOKEN_HASHES.clear()
+
+def invalidate_user_active_cache(user_id: Optional[str] = None) -> None:
+    """Clear cached active/admin status immediately on suspension, reinstatement, logout, or deletion."""
+    if user_id is None:
+        _USER_ACTIVE_CACHE.clear()
+        _ADMIN_USER_CACHE.clear()
+        return
+    uid = str(user_id)
+    _USER_ACTIVE_CACHE.pop(uid, None)
+    stale_admin_keys = [k for k in _ADMIN_USER_CACHE if k.startswith(f"{uid}|")]
+    for k in stale_admin_keys:
+        _ADMIN_USER_CACHE.pop(k, None)
+
+def reset_auth_caches() -> None:
+    """Clear all in-memory auth/revocation caches (used by test teardown)."""
+    REVOKED_TOKENS.clear()
+    REVOKED_USER_IDS.clear()
+    invalidate_revoked_tokens_cache()
+    invalidate_user_active_cache()
+
 def hash_token_for_revocation(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 def revoke_token(token: str) -> None:
     REVOKED_TOKENS.add(token)
+    if token:
+        _REVOKED_TOKEN_HASHES.add(hash_token_for_revocation(token))
+
+async def refresh_revoked_tokens_cache(db: AsyncSession, *, force: bool = False) -> set:
+    """Refresh active (non-expired) revoked token hashes at most once per TTL window."""
+    global _REVOKED_CACHE_LOADED, _REVOKED_CACHE_REFRESHED_AT
+    now_mono = time.monotonic()
+    if not force and _REVOKED_CACHE_LOADED and (now_mono - _REVOKED_CACHE_REFRESHED_AT) < REVOKED_CACHE_TTL_SEC:
+        return _REVOKED_TOKEN_HASHES
+    lock = _get_revoked_cache_lock()
+    async with lock:
+        now_mono = time.monotonic()
+        if not force and _REVOKED_CACHE_LOADED and (now_mono - _REVOKED_CACHE_REFRESHED_AT) < REVOKED_CACHE_TTL_SEC:
+            return _REVOKED_TOKEN_HASHES
+        try:
+            now_utc = datetime.now(timezone.utc)
+            rows = (
+                await db.execute(
+                    select(RevokedToken.token_hash).where(
+                        or_(RevokedToken.expires_at.is_(None), RevokedToken.expires_at > now_utc)
+                    )
+                )
+            ).scalars().all()
+            refreshed = {str(h) for h in rows if h}
+            # Preserve any hashes revoked locally while this refresh query was in flight.
+            for raw_tok in list(REVOKED_TOKENS):
+                if raw_tok:
+                    refreshed.add(hash_token_for_revocation(raw_tok))
+            _REVOKED_TOKEN_HASHES.clear()
+            _REVOKED_TOKEN_HASHES.update(refreshed)
+            _REVOKED_CACHE_LOADED = True
+            _REVOKED_CACHE_REFRESHED_AT = time.monotonic()
+        except Exception:
+            # Back off briefly on transient DB errors instead of hammering Postgres on every request.
+            _REVOKED_CACHE_REFRESHED_AT = time.monotonic() - max(0.0, REVOKED_CACHE_TTL_SEC - _REVOKED_CACHE_ERROR_BACKOFF_SEC)
+    return _REVOKED_TOKEN_HASHES
 
 async def persist_revoked_token(db: AsyncSession, token: str, payload: Optional[dict] = None) -> None:
     revoke_token(token)
@@ -42,7 +133,7 @@ async def persist_revoked_token(db: AsyncSession, token: str, payload: Optional[
         return
     token_hash = hash_token_for_revocation(token)
     existing = (
-        await db.execute(select(RevokedToken).where(RevokedToken.token_hash == token_hash))
+        await db.execute(select(RevokedToken.token_hash).where(RevokedToken.token_hash == token_hash))
     ).scalars().first()
     if existing:
         return
@@ -64,25 +155,34 @@ async def persist_revoked_token(db: AsyncSession, token: str, payload: Optional[
     await db.commit()
 
 def is_token_revoked(token: str) -> bool:
-    return token in REVOKED_TOKENS
+    if token in REVOKED_TOKENS:
+        return True
+    if not token:
+        return False
+    return hash_token_for_revocation(token) in _REVOKED_TOKEN_HASHES
 
 async def is_token_revoked_persistent(db: AsyncSession, token: str) -> bool:
+    if not token:
+        return False
     if token in REVOKED_TOKENS:
         return True
     token_hash = hash_token_for_revocation(token)
-    row = (
-        await db.execute(select(RevokedToken.token_hash).where(RevokedToken.token_hash == token_hash))
-    ).scalars().first()
-    if row:
+    if token_hash in _REVOKED_TOKEN_HASHES:
+        REVOKED_TOKENS.add(token)
+        return True
+    await refresh_revoked_tokens_cache(db)
+    if token_hash in _REVOKED_TOKEN_HASHES:
         REVOKED_TOKENS.add(token)
         return True
     return False
 
 def revoke_user_sessions(user_id: str) -> None:
     REVOKED_USER_IDS.add(user_id)
+    invalidate_user_active_cache(user_id)
 
 def reinstate_user_sessions(user_id: str) -> None:
     REVOKED_USER_IDS.discard(user_id)
+    invalidate_user_active_cache(user_id)
 
 def is_user_suspended(user_id: str) -> bool:
     return user_id in REVOKED_USER_IDS
@@ -153,31 +253,25 @@ async def get_current_user_payload(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="खाता निलंबित है (Account has been suspended by administration)"
         )
-    # Single combined round-trip verifying persistent revocation AND active user flag together.
-    token_hash = hash_token_for_revocation(token)
-    revoked_exists = (
-        select(literal(1))
-        .where(RevokedToken.token_hash == token_hash)
-        .exists()
-    )
-    if user_id:
-        user_active_subq = (
-            select(User.is_active)
-            .where(User.id == user_id)
-            .scalar_subquery()
-        )
-        auth_row = (await db.execute(select(revoked_exists, user_active_subq))).first()
-        is_revoked_db = bool(auth_row and auth_row[0])
-        user_active = auth_row[1] if auth_row is not None else None
-    else:
-        is_revoked_db = bool((await db.execute(select(revoked_exists))).scalar())
-        user_active = None
-    if is_revoked_db:
-        REVOKED_TOKENS.add(token)
+    # Check in-memory TTL-cached revoked token hashes (zero DB queries when warm).
+    if await is_token_revoked_persistent(db, token):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="सत्र समाप्त हो गया है। कृपया पुनः लॉगिन करें (Token has been revoked. Please log in again)"
         )
+    user_active: Optional[bool] = None
+    if user_id:
+        now_mono = time.monotonic()
+        cached_active = _USER_ACTIVE_CACHE.get(str(user_id))
+        if cached_active is not None and cached_active[0] > now_mono:
+            user_active = cached_active[1]
+        else:
+            user_active = (
+                await db.execute(select(User.is_active).where(User.id == user_id))
+            ).scalar_one_or_none()
+            if len(_USER_ACTIVE_CACHE) >= _USER_ACTIVE_CACHE_MAX_SIZE:
+                _USER_ACTIVE_CACHE.clear()
+            _USER_ACTIVE_CACHE[str(user_id)] = (now_mono + USER_ACTIVE_CACHE_TTL_SEC, user_active)
     if user_active is False:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -238,26 +332,43 @@ async def get_current_admin(
         if payload.get("role") in ["admin", "super_admin", "hub_manager"]:
             user_id = payload.get("sub")
             phone = payload.get("phone")
-            res = await db.execute(select(User).where((User.id == user_id) | (User.phone == phone)))
-            user = res.scalars().first()
-            if user:
-                if not user.is_active:
+            cache_key = f"{user_id}|{phone}"
+            now_mono = time.monotonic()
+            cached_adm = _ADMIN_USER_CACHE.get(cache_key)
+            if cached_adm is not None and cached_adm[0] > now_mono:
+                adm_rec = cached_adm[1]
+            else:
+                res = await db.execute(
+                    select(User)
+                    .options(load_only(User.id, User.phone, User.role, User.name, User.is_active))
+                    .where((User.id == user_id) | (User.phone == phone))
+                )
+                user = res.scalars().first()
+                if user:
+                    adm_rec = {
+                        "sub": user.id,
+                        "phone": user.phone,
+                        "role": user.role,
+                        "name": user.name or payload.get("name", "Admin"),
+                        "is_active": user.is_active,
+                    }
+                else:
+                    adm_rec = None
+                if len(_ADMIN_USER_CACHE) >= _ADMIN_USER_CACHE_MAX_SIZE:
+                    _ADMIN_USER_CACHE.clear()
+                _ADMIN_USER_CACHE[cache_key] = (now_mono + ADMIN_USER_CACHE_TTL_SEC, adm_rec)
+            if adm_rec:
+                if not adm_rec["is_active"]:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="प्रशासनिक खाता निलंबित है (Admin account has been suspended)"
                     )
-                if user.role not in ["admin", "super_admin", "hub_manager"]:
+                if adm_rec["role"] not in ["admin", "super_admin", "hub_manager"]:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="अपर्याप्त अनुमति (Insufficient privileges: User role revoked)"
                     )
-                return {
-                    "sub": user.id,
-                    "phone": user.phone,
-                    "role": user.role,
-                    "name": user.name or payload.get("name", "Admin"),
-                    "is_active": user.is_active
-                }
+                return dict(adm_rec)
             # A signed token is not sufficient if the authoritative admin record is missing.
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

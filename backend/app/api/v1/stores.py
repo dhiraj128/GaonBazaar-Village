@@ -3,6 +3,7 @@ import base64
 import json
 import logging
 import re
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -12,7 +13,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from app.core.config import settings
 from app.core.security import get_current_user_payload, get_optional_user_payload
@@ -135,6 +136,7 @@ def _serialize_store_response(
     distance_km: Optional[float] = None,
     is_serviceable: Optional[bool] = True,
     is_featured_override: Optional[bool] = None,
+    include_full_kyc_meta: bool = True,
 ) -> StoreResponse:
     payout_verified = bool(getattr(owner_user, "payout_account_verified", False)) if owner_user else False
     if payout_rec is not None and getattr(payout_rec, "verification_status", None) == "VERIFIED":
@@ -146,7 +148,15 @@ def _serialize_store_response(
         payout_account_verified=payout_verified,
     )
     owner_active = bool(owner_user.is_active) if owner_user is not None else True
-    kyc_info = evaluate_user_onboarding_kyc(owner_user)
+    if include_full_kyc_meta and owner_user is not None and "aadhaar_data" in owner_user.__dict__:
+        kyc_info = evaluate_user_onboarding_kyc(owner_user)
+    else:
+        raw_kyc = (getattr(owner_user, "kyc_status", None) or "unverified").strip() if owner_user is not None else "unverified"
+        kyc_info = {
+            "kyc_status": raw_kyc,
+            "aadhaar_verified": raw_kyc in ("aadhaar_qr_verified", "verified"),
+            "manual_kyc_submitted": raw_kyc == "manual_review_pending",
+        }
     clean_gst = (getattr(st, "gst_number", None) or "").strip() or None
     gst_status = getattr(st, "gst_verification_status", None) if clean_gst else None
     if clean_gst and not gst_status:
@@ -490,7 +500,13 @@ async def get_nearby_stores(
     viewer_is_pilot = is_pilot_payload(payload)
     explicit_tighter_radius = float(radius_km) if (radius_km is not None and float(radius_km) < float(settings.MAX_DELIVERY_RADIUS_KM)) else None
     result = await db.execute(
-        select(Store).options(selectinload(Store.owner)).where(Store.is_approved == True)
+        select(Store)
+        .options(
+            selectinload(Store.owner).load_only(
+                User.id, User.is_active, User.kyc_status, User.payout_account_verified
+            )
+        )
+        .where(Store.is_approved == True)
     )
     all_stores = result.scalars().all()
     
@@ -526,6 +542,7 @@ async def get_nearby_stores(
             distance_km=dist,
             is_serviceable=is_serv,
             is_featured_override=(idx < 2),
+            include_full_kyc_meta=False,
         )
         for idx, (st, dist, is_serv) in enumerate(nearby)
     ]
@@ -573,6 +590,7 @@ async def update_store_status(
         except Exception:
             pass
     await db.commit()
+    invalidate_store_products_cache(st.id)
     return {"message": f"Store is now {'online' if st.is_online else 'offline'}", "is_online": st.is_online}
 
 @router.get("/stores/{store_id}", response_model=StoreResponse)
@@ -581,7 +599,15 @@ async def get_store_details(
     payload: Optional[dict] = Depends(get_optional_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
-    result = await db.execute(select(Store).options(selectinload(Store.owner)).where(Store.id == store_id))
+    result = await db.execute(
+        select(Store)
+        .options(
+            selectinload(Store.owner).load_only(
+                User.id, User.is_active, User.kyc_status, User.payout_account_verified
+            )
+        )
+        .where(Store.id == store_id)
+    )
     st = result.scalars().first()
     if (
         not st
@@ -600,7 +626,7 @@ async def get_store_details(
     if not is_privileged:
         if not st.is_approved or (st.owner is not None and not st.owner.is_active):
             raise HTTPException(status_code=404, detail="Store not found")
-    return _serialize_store_response(st, owner_user=st.owner)
+    return _serialize_store_response(st, owner_user=st.owner, include_full_kyc_meta=False)
 
 _CATEGORIES_CACHE: dict = {}
 _CATEGORIES_CACHE_TTL_SEC = 120.0
@@ -628,6 +654,184 @@ async def get_public_categories(
     return out
 
 
+_STORE_PRODUCTS_CACHE: dict = {}
+_STORE_PRODUCTS_CACHE_TTL_SEC = 45.0
+_STORE_PRODUCTS_CACHE_MAX_SIZE = 128
+
+_GLOBAL_CATALOG_CACHE: dict = {}
+_GLOBAL_CATALOG_CACHE_TTL_SEC = 45.0
+_GLOBAL_CATALOG_CACHE_MAX_SIZE = 64
+
+def invalidate_store_products_cache(store_id: Optional[str] = None) -> None:
+    if not store_id:
+        _STORE_PRODUCTS_CACHE.clear()
+        return
+    sid = str(store_id)
+    stale = [k for k in _STORE_PRODUCTS_CACHE if k and k[0] == sid]
+    for k in stale:
+        _STORE_PRODUCTS_CACHE.pop(k, None)
+
+def invalidate_global_catalog_cache() -> None:
+    _GLOBAL_CATALOG_CACHE.clear()
+
+def _parse_json_list_fast(raw: Optional[str]) -> list:
+    if not raw or not str(raw).strip():
+        return []
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+def _parse_json_dict_fast(raw: Optional[str]) -> dict:
+    if not raw or not str(raw).strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+def _serialize_store_product_row(row: Any, *, vendor_private: bool = False) -> Dict[str, Any]:
+    """Build StoreProductResponse/VendorProductResponse dict from explicit column projection without ORM lazy loads."""
+    from app.services.catalog_service import PRODUCT_IMAGE_CDN_BASE, REPLACED_LOCAL_ASSET_URLS, _thumb_url_for
+    from app.services.pricing_service import get_category_pricing_rule
+
+    name_en = row.custom_name_en or row.gc_name_en or "Product"
+    name_hi = row.custom_name_hi or row.gc_name_hi or "उत्पाद"
+    image_url = (row.image_url or "").strip()
+    if row.global_product_id in REPLACED_LOCAL_ASSET_URLS and image_url.startswith(PRODUCT_IMAGE_CDN_BASE):
+        image_url = REPLACED_LOCAL_ASSET_URLS[row.global_product_id]
+    if is_legacy_bad_image_url(image_url) and (row.gc_image_url or "").strip():
+        if not is_legacy_bad_image_url(row.gc_image_url):
+            image_url = row.gc_image_url.strip()
+
+    image_status = row.image_status or (
+        "VERIFIED" if image_url and not is_legacy_bad_image_url(image_url) else "MISSING_IMAGE"
+    )
+    if not image_url:
+        image_status = "MISSING_IMAGE"
+
+    rule = get_category_pricing_rule(row.category)
+    variants = [v for v in _parse_json_list_fast(row.variants_json) if isinstance(v, dict)]
+    gallery_urls = [
+        str(u).strip()
+        for u in _parse_json_list_fast(row.gallery_urls_json)
+        if str(u).strip() and not is_legacy_bad_image_url(str(u))
+    ]
+    if image_url and image_url not in gallery_urls:
+        gallery_urls.insert(0, image_url)
+    for v in variants:
+        v_img = str(v.get("image_url") or "").strip()
+        if v_img and not is_legacy_bad_image_url(v_img):
+            if v_img not in gallery_urls:
+                gallery_urls.append(v_img)
+        else:
+            v["image_url"] = image_url or ""
+    specs = _parse_json_dict_fast(row.specifications_json)
+    r_win = int(rule.get("return_window_hours") or 24)
+    return_summary = row.return_policy_summary or (
+        "Eligible refund/redelivery within 2h of delivery" if r_win == 2 else f"Eligible return/exchange within {r_win}h of delivery"
+    )
+    raw_appr = str(row.approval_status or "approved").strip().lower()
+    norm_appr = "pending_review" if raw_appr in ("pending_review", "pending_approval") else ("rejected" if raw_appr == "rejected" else ("archived" if raw_appr == "archived" else "approved"))
+
+    base_price = float(row.price or 0.0)
+    disp_p = float(row.display_price) if (not vendor_private and getattr(row, "display_price", None) is not None) else (float(row.customer_price) if (not vendor_private and getattr(row, "customer_price", None) is not None) else base_price)
+    vendor_p = float(row.vendor_price) if (vendor_private and getattr(row, "vendor_price", None) is not None) else (base_price if vendor_private else None)
+    thumb_url = _thumb_url_for(image_url)
+
+    if vendor_private:
+        vp = vendor_p if vendor_p is not None else base_price
+        stripped_variants: List[Dict[str, Any]] = []
+        for v in variants:
+            v_vp = float(v.get("vendor_price") if v.get("vendor_price") is not None else v.get("price") or vp)
+            clean_v = {
+                k: val for k, val in v.items()
+                if k not in ("platform_markup", "admin_markup_override", "effective_markup", "display_price", "customer_price", "item_margin")
+            }
+            clean_v["vendor_price"] = v_vp
+            clean_v["price"] = v_vp
+            stripped_variants.append(clean_v)
+        rej_reason = getattr(row, "rejection_reason", None) if norm_appr == "rejected" else None
+        return {
+            "id": row.id,
+            "store_id": row.store_id,
+            "global_product_id": row.global_product_id,
+            "name_en": name_en,
+            "name_hi": name_hi,
+            "category": row.category,
+            "subcategory": row.subcategory or row.gc_subcategory,
+            "brand": row.brand or row.gc_brand,
+            "variant": row.variant or row.unit,
+            "sku_barcode": row.sku_barcode or row.gc_sku_barcode,
+            "unit": row.unit,
+            "price": vp,
+            "vendor_price": vp,
+            "mrp": row.mrp,
+            "image_url": image_url,
+            "thumbnail_url": thumb_url,
+            "gallery_urls": gallery_urls,
+            "specifications": specs,
+            "variants": stripped_variants,
+            "warranty_info": row.warranty_info,
+            "return_policy_summary": return_summary,
+            "return_window_hours": r_win,
+            "requires_serial_tracking": bool(row.requires_serial_tracking),
+            "in_stock": bool(row.in_stock),
+            "stock_quantity": int(row.stock_quantity or 0),
+            "approval_status": norm_appr,
+            "rejection_reason": rej_reason,
+            "image_status": image_status,
+            "image_source": row.image_source or ("master_catalog" if row.global_product_id else "vendor_upload"),
+            "is_master_linked": bool(row.is_master_linked or row.global_product_id),
+        }
+
+    catalog_mrp_val = float(row.gc_suggested_mrp) if (row.gc_suggested_mrp is not None and float(row.gc_suggested_mrp) > 0) else None
+    return {
+        "id": row.id,
+        "store_id": row.store_id,
+        "global_product_id": row.global_product_id,
+        "name_en": name_en,
+        "name_hi": name_hi,
+        "category": row.category,
+        "subcategory": row.subcategory or row.gc_subcategory,
+        "brand": row.brand or row.gc_brand,
+        "variant": row.variant or row.unit,
+        "sku_barcode": row.sku_barcode or row.gc_sku_barcode,
+        "unit": row.unit,
+        "price": disp_p,
+        "display_price": disp_p,
+        "mrp": row.mrp,
+        "vendor_price": None,
+        "platform_markup": None,
+        "admin_markup_override": None,
+        "effective_markup": None,
+        "customer_price": disp_p,
+        "item_margin": None,
+        "image_url": image_url,
+        "thumbnail_url": thumb_url,
+        "gallery_urls": gallery_urls,
+        "specifications": specs,
+        "variants": variants,
+        "warranty_info": row.warranty_info,
+        "return_policy_summary": return_summary,
+        "return_window_hours": r_win,
+        "requires_serial_tracking": bool(row.requires_serial_tracking),
+        "in_stock": bool(row.in_stock),
+        "stock_quantity": int(row.stock_quantity or 0),
+        "approval_status": norm_appr,
+        "review_reason": None,
+        "rejection_reason": None,
+        "reviewed_by": None,
+        "reviewed_at": None,
+        "catalog_mrp": catalog_mrp_val,
+        "image_status": image_status,
+        "image_source": row.image_source or ("master_catalog" if row.global_product_id else "vendor_upload"),
+        "is_master_linked": bool(row.is_master_linked or row.global_product_id),
+        "admin_review_notes": None,
+    }
+
 @router.get("/stores/{store_id}/products", response_model=List[StoreProductResponse])
 async def get_store_products(
     store_id: str,
@@ -639,10 +843,21 @@ async def get_store_products(
     max_price: Optional[float] = None,
     veg_only: Optional[bool] = None,
     sort_by: Optional[str] = None,
+    limit: int = Query(30, ge=1, le=30, description="Strict max 30 products per page"),
+    offset: int = Query(0, ge=0),
     payload: Optional[dict] = Depends(get_optional_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
-    st_row = (await db.execute(select(Store).options(selectinload(Store.owner)).where(Store.id == store_id))).scalars().first()
+    st_row = (
+        await db.execute(
+            select(Store)
+            .options(
+                load_only(Store.id, Store.owner_id, Store.is_approved, Store.is_online, Store.is_pilot),
+                selectinload(Store.owner).load_only(User.id, User.is_active),
+            )
+            .where(Store.id == store_id)
+        )
+    ).scalars().first()
     if (
         not st_row
         or not can_viewer_access_cohort(
@@ -659,36 +874,133 @@ async def get_store_products(
     )
     if not is_privileged and (not st_row.is_approved or not st_row.is_online or (st_row.owner is not None and not st_row.owner.is_active)):
         raise HTTPException(status_code=404, detail="Store not available")
-    query = (
-        select(StoreProduct)
-        .options(selectinload(StoreProduct.global_item))
-        .where(
-            StoreProduct.store_id == store_id,
-            StoreProduct.in_stock == True,
-            StoreProduct.stock_quantity > 0,
-            or_(func.lower(StoreProduct.approval_status) == "approved", StoreProduct.approval_status.is_(None)),
-        )
-    )
-    if category and category.lower() != "all":
-        query = query.where(StoreProduct.category.ilike(category.strip()))
-    if subcategory and subcategory.strip():
-        query = query.where(StoreProduct.subcategory.ilike(f"%{subcategory.strip()}%"))
-    if brand and brand.strip():
-        query = query.where(StoreProduct.brand.ilike(f"%{brand.strip()}%"))
 
-    result = await db.execute(query)
-    raw_rows = result.scalars().all()
     is_vendor_caller = bool(role_caller == "vendor" and payload and payload.get("sub") == st_row.owner_id)
-    products = [serialize_vendor_store_product(p) if is_vendor_caller else serialize_store_product(p) for p in raw_rows]
+    cache_key = (
+        str(store_id),
+        is_vendor_caller,
+        (category or "").strip().lower(),
+        (subcategory or "").strip().lower(),
+        (search or "").strip().lower(),
+        (brand or "").strip().lower(),
+        float(min_price) if min_price is not None else None,
+        float(max_price) if max_price is not None else None,
+        bool(veg_only),
+        (sort_by or "").strip().lower(),
+        int(limit),
+        int(offset),
+    )
+    now_mono = time.monotonic()
+    hit = _STORE_PRODUCTS_CACHE.get(cache_key)
+    if hit and (now_mono - hit[0]) < _STORE_PRODUCTS_CACHE_TTL_SEC:
+        cached_items, cached_total, cached_has_more = hit[1], hit[2], hit[3]
+        return JSONResponse(
+            content=cached_items,
+            headers={
+                "X-Total-Count": str(cached_total),
+                "X-Limit": str(limit),
+                "X-Offset": str(offset),
+                "X-Has-More": "true" if cached_has_more else "false",
+                "X-Cache": "HIT",
+            },
+        )
 
-    if search and search.strip():
-        from app.services.catalog_service import matches_store_product_query
-        products = [p for p in products if matches_store_product_query(p, search)]
+    filters = [
+        StoreProduct.store_id == store_id,
+        StoreProduct.in_stock == True,
+        StoreProduct.stock_quantity > 0,
+        or_(func.lower(StoreProduct.approval_status) == "approved", StoreProduct.approval_status.is_(None)),
+    ]
+    if category and category.lower() != "all":
+        filters.append(StoreProduct.category.ilike(category.strip()))
+    if subcategory and subcategory.strip():
+        filters.append(StoreProduct.subcategory.ilike(f"%{subcategory.strip()}%"))
+    if brand and brand.strip():
+        filters.append(StoreProduct.brand.ilike(f"%{brand.strip()}%"))
+    effective_price_expr = func.coalesce(StoreProduct.display_price, StoreProduct.customer_price, StoreProduct.price)
     if min_price is not None:
-        products = [p for p in products if float(p.get("price") or 0.0) >= float(min_price)]
+        filters.append(effective_price_expr >= float(min_price))
     if max_price is not None:
-        products = [p for p in products if float(p.get("price") or 0.0) <= float(max_price)]
+        filters.append(effective_price_expr <= float(max_price))
+
+    search_clean = (search or "").strip()
+    if search_clean:
+        like_term = f"%{search_clean}%"
+        filters.append(
+            or_(
+                StoreProduct.custom_name_en.ilike(like_term),
+                StoreProduct.custom_name_hi.ilike(like_term),
+                StoreProduct.brand.ilike(like_term),
+                StoreProduct.category.ilike(like_term),
+                StoreProduct.subcategory.ilike(like_term),
+                GlobalCatalogItem.name_en.ilike(like_term),
+                GlobalCatalogItem.name_hi.ilike(like_term),
+                GlobalCatalogItem.aliases.ilike(like_term),
+                GlobalCatalogItem.tags.ilike(like_term),
+            )
+        )
+
+    cols = [
+        StoreProduct.id,
+        StoreProduct.store_id,
+        StoreProduct.global_product_id,
+        StoreProduct.custom_name_en,
+        StoreProduct.custom_name_hi,
+        StoreProduct.category,
+        StoreProduct.subcategory,
+        StoreProduct.brand,
+        StoreProduct.variant,
+        StoreProduct.sku_barcode,
+        StoreProduct.unit,
+        StoreProduct.price,
+        StoreProduct.mrp,
+        StoreProduct.display_price,
+        StoreProduct.customer_price,
+        StoreProduct.image_url,
+        StoreProduct.in_stock,
+        StoreProduct.stock_quantity,
+        StoreProduct.approval_status,
+        StoreProduct.image_status,
+        StoreProduct.image_source,
+        StoreProduct.is_master_linked,
+        StoreProduct.gallery_urls_json,
+        StoreProduct.specifications_json,
+        StoreProduct.variants_json,
+        StoreProduct.warranty_info,
+        StoreProduct.return_policy_summary,
+        StoreProduct.requires_serial_tracking,
+        GlobalCatalogItem.name_en.label("gc_name_en"),
+        GlobalCatalogItem.name_hi.label("gc_name_hi"),
+        GlobalCatalogItem.subcategory.label("gc_subcategory"),
+        GlobalCatalogItem.brand.label("gc_brand"),
+        GlobalCatalogItem.sku_barcode.label("gc_sku_barcode"),
+        GlobalCatalogItem.suggested_mrp.label("gc_suggested_mrp"),
+        GlobalCatalogItem.image_url.label("gc_image_url"),
+    ]
+    if is_vendor_caller:
+        cols.append(StoreProduct.vendor_price)
+
+    base_query = (
+        select(*cols)
+        .outerjoin(GlobalCatalogItem, StoreProduct.global_product_id == GlobalCatalogItem.id)
+        .where(*filters)
+    )
+    if sort_by == "price_asc":
+        base_query = base_query.order_by(effective_price_expr.asc(), StoreProduct.id.asc())
+    elif sort_by == "price_desc":
+        base_query = base_query.order_by(effective_price_expr.desc(), StoreProduct.id.asc())
+    elif sort_by == "name":
+        base_query = base_query.order_by(
+            func.lower(func.coalesce(StoreProduct.custom_name_en, GlobalCatalogItem.name_en, "")).asc(),
+            StoreProduct.id.asc(),
+        )
+    else:
+        base_query = base_query.order_by(StoreProduct.id.asc())
+
     if veg_only:
+        # Bounded safety fetch for JSON dietary inspection (never unbounded table dump)
+        raw_rows = (await db.execute(base_query.limit(120))).all()
+        products = [_serialize_store_product_row(r, vendor_private=is_vendor_caller) for r in raw_rows]
         products = [
             p for p in products
             if str(
@@ -698,21 +1010,45 @@ async def get_store_products(
                 or "veg"
             ).strip().lower() in ("veg", "pure_veg", "vegetarian", "true")
         ]
-
-    if sort_by == "price_asc":
-        products.sort(key=lambda p: float(p.get("price") or 0.0))
-    elif sort_by == "price_desc":
-        products.sort(key=lambda p: float(p.get("price") or 0.0), reverse=True)
-    elif sort_by == "name":
-        products.sort(key=lambda p: str(p.get("name_en") or "").lower())
+        total_count = len(products)
+        products = products[offset:offset + limit]
+        has_more = (offset + len(products)) < total_count
+    else:
+        count_stmt = (
+            select(func.count(StoreProduct.id))
+            .outerjoin(GlobalCatalogItem, StoreProduct.global_product_id == GlobalCatalogItem.id)
+            .where(*filters)
+        )
+        total_count = int((await db.execute(count_stmt)).scalar() or 0)
+        raw_rows = (await db.execute(base_query.limit(limit).offset(offset))).all()
+        products = [_serialize_store_product_row(r, vendor_private=is_vendor_caller) for r in raw_rows]
+        has_more = (offset + len(products)) < total_count
 
     if is_vendor_caller:
-        return JSONResponse([VendorProductResponse(**p).model_dump() for p in products])
-    return [StoreProductResponse(**p) for p in products]
+        payload_out = [VendorProductResponse(**p).model_dump() for p in products]
+    else:
+        payload_out = [StoreProductResponse(**p).model_dump() for p in products]
+
+    if len(_STORE_PRODUCTS_CACHE) >= _STORE_PRODUCTS_CACHE_MAX_SIZE:
+        _STORE_PRODUCTS_CACHE.pop(next(iter(_STORE_PRODUCTS_CACHE)))
+    _STORE_PRODUCTS_CACHE[cache_key] = (time.monotonic(), payload_out, total_count, has_more)
+
+    return JSONResponse(
+        content=payload_out,
+        headers={
+            "X-Total-Count": str(total_count),
+            "X-Limit": str(limit),
+            "X-Offset": str(offset),
+            "X-Has-More": "true" if has_more else "false",
+            "X-Cache": "MISS",
+        },
+    )
 
 
 @router.get("/vendor/products", response_model=List[VendorProductResponse])
 async def get_vendor_own_products(
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
@@ -720,20 +1056,71 @@ async def get_vendor_own_products(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Reviewer token is restricted to another application.")
     user_id = payload.get("sub")
     await _ensure_active_owner(db, user_id)
-    res = await db.execute(select(Store).where(Store.owner_id == user_id))
-    store = res.scalars().first()
-    if not store:
+    res = await db.execute(select(Store.id).where(Store.owner_id == user_id))
+    store_id = res.scalars().first()
+    if not store_id:
         return []
-    pres = await db.execute(
-        select(StoreProduct)
-        .options(selectinload(StoreProduct.global_item))
-        .where(
-            StoreProduct.store_id == store.id,
-            or_(func.lower(StoreProduct.approval_status) != "archived", StoreProduct.approval_status.is_(None)),
-        )
+    base_filter = (
+        StoreProduct.store_id == store_id,
+        or_(func.lower(StoreProduct.approval_status) != "archived", StoreProduct.approval_status.is_(None)),
     )
-    products = pres.scalars().all()
-    return [VendorProductResponse(**serialize_vendor_store_product(p)) for p in products]
+    total_count = int(
+        (await db.execute(select(func.count(StoreProduct.id)).where(*base_filter))).scalar() or 0
+    )
+    pres = await db.execute(
+        select(
+            StoreProduct.id,
+            StoreProduct.store_id,
+            StoreProduct.global_product_id,
+            StoreProduct.custom_name_en,
+            StoreProduct.custom_name_hi,
+            StoreProduct.category,
+            StoreProduct.subcategory,
+            StoreProduct.brand,
+            StoreProduct.variant,
+            StoreProduct.sku_barcode,
+            StoreProduct.unit,
+            StoreProduct.price,
+            StoreProduct.vendor_price,
+            StoreProduct.mrp,
+            StoreProduct.image_url,
+            StoreProduct.in_stock,
+            StoreProduct.stock_quantity,
+            StoreProduct.approval_status,
+            StoreProduct.rejection_reason,
+            StoreProduct.image_status,
+            StoreProduct.image_source,
+            StoreProduct.is_master_linked,
+            StoreProduct.gallery_urls_json,
+            StoreProduct.specifications_json,
+            StoreProduct.variants_json,
+            StoreProduct.warranty_info,
+            StoreProduct.return_policy_summary,
+            StoreProduct.requires_serial_tracking,
+            GlobalCatalogItem.name_en.label("gc_name_en"),
+            GlobalCatalogItem.name_hi.label("gc_name_hi"),
+            GlobalCatalogItem.subcategory.label("gc_subcategory"),
+            GlobalCatalogItem.brand.label("gc_brand"),
+            GlobalCatalogItem.sku_barcode.label("gc_sku_barcode"),
+            GlobalCatalogItem.image_url.label("gc_image_url"),
+        )
+        .outerjoin(GlobalCatalogItem, StoreProduct.global_product_id == GlobalCatalogItem.id)
+        .where(*base_filter)
+        .order_by(StoreProduct.id.asc())
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = pres.all()
+    out = [VendorProductResponse(**_serialize_store_product_row(r, vendor_private=True)).model_dump() for r in rows]
+    return JSONResponse(
+        content=out,
+        headers={
+            "X-Total-Count": str(total_count),
+            "X-Limit": str(limit),
+            "X-Offset": str(offset),
+            "X-Has-More": "true" if (offset + len(out)) < total_count else "false",
+        },
+    )
 
 
 @router.get("/catalog/barcode/{barcode}")
@@ -883,27 +1270,82 @@ async def get_global_catalog(
     query: Optional[str] = Query(None, description="Search English, Hindi, Hinglish, brand, category or SKU/barcode"),
     category: Optional[str] = Query(None, description="Optional category filter"),
     include_inactive: bool = False,
+    limit: int = Query(30, ge=1, le=100),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db)
 ):
-    stmt = select(GlobalCatalogItem)
-    if not include_inactive:
-        stmt = stmt.where(or_(GlobalCatalogItem.is_active == True, GlobalCatalogItem.is_active.is_(None)))
-    if category and category.strip() and category.strip().lower() != "all":
-        stmt = stmt.where(GlobalCatalogItem.category.ilike(category.strip()))
+    ck = ((query or "").strip().lower(), (category or "").strip().lower(), bool(include_inactive), int(limit), int(offset))
+    now_mono = time.monotonic()
+    hit = _GLOBAL_CATALOG_CACHE.get(ck)
+    if hit and (now_mono - hit[0]) < _GLOBAL_CATALOG_CACHE_TTL_SEC:
+        cached_items, cached_total = hit[1], hit[2]
+        return JSONResponse(
+            content=cached_items,
+            headers={
+                "X-Total-Count": str(cached_total),
+                "X-Limit": str(limit),
+                "X-Offset": str(offset),
+                "X-Has-More": "true" if (offset + len(cached_items)) < cached_total else "false",
+                "X-Cache": "HIT",
+            },
+        )
 
-    result = await db.execute(stmt)
-    items = result.scalars().all()
+    filters = []
+    if not include_inactive:
+        filters.append(or_(GlobalCatalogItem.is_active == True, GlobalCatalogItem.is_active.is_(None)))
+    if category and category.strip() and category.strip().lower() != "all":
+        filters.append(GlobalCatalogItem.category.ilike(category.strip()))
 
     if query and query.strip():
+        q_like = f"%{query.strip()}%"
+        q_stmt = (
+            select(GlobalCatalogItem)
+            .where(
+                *filters,
+                or_(
+                    GlobalCatalogItem.name_en.ilike(q_like),
+                    GlobalCatalogItem.name_hi.ilike(q_like),
+                    GlobalCatalogItem.brand.ilike(q_like),
+                    GlobalCatalogItem.category.ilike(q_like),
+                    GlobalCatalogItem.subcategory.ilike(q_like),
+                    GlobalCatalogItem.sku_barcode.ilike(q_like),
+                    GlobalCatalogItem.tags.ilike(q_like),
+                    GlobalCatalogItem.aliases.ilike(q_like),
+                ),
+            )
+            .limit(120)
+        )
+        items = (await db.execute(q_stmt)).scalars().all()
         scored = []
         for item in items:
             sc = score_catalog_match(item, query)
             if sc > 0:
                 scored.append((sc, item.name_en.lower(), item))
         scored.sort(key=lambda pair: (-pair[0], pair[1]))
-        items = [pair[2] for pair in scored]
+        all_matched = [pair[2] for pair in scored]
+        total_count = len(all_matched)
+        page_items = all_matched[offset:offset + limit]
+    else:
+        total_count = int(
+            (await db.execute(select(func.count(GlobalCatalogItem.id)).where(*filters))).scalar() or 0
+        )
+        stmt = select(GlobalCatalogItem).where(*filters).order_by(GlobalCatalogItem.name_en.asc()).limit(limit).offset(offset)
+        page_items = (await db.execute(stmt)).scalars().all()
 
-    return [GlobalCatalogResponse(**serialize_global_catalog_item(i)) for i in items]
+    out = [GlobalCatalogResponse(**serialize_global_catalog_item(i)).model_dump() for i in page_items]
+    if len(_GLOBAL_CATALOG_CACHE) >= _GLOBAL_CATALOG_CACHE_MAX_SIZE:
+        _GLOBAL_CATALOG_CACHE.pop(next(iter(_GLOBAL_CATALOG_CACHE)))
+    _GLOBAL_CATALOG_CACHE[ck] = (time.monotonic(), out, total_count)
+    return JSONResponse(
+        content=out,
+        headers={
+            "X-Total-Count": str(total_count),
+            "X-Limit": str(limit),
+            "X-Offset": str(offset),
+            "X-Has-More": "true" if (offset + len(out)) < total_count else "false",
+            "X-Cache": "MISS",
+        },
+    )
 
 
 @router.post("/vendor/products/upload-image")
@@ -1063,6 +1505,8 @@ async def apply_bg_removal_worker_result(
         )
         updated_global = int(r_gc.rowcount or 0)
         await db.commit()
+        invalidate_store_products_cache()
+        invalidate_global_catalog_cache()
     elif bg_status in ("NEEDS_RETAKE", "FAILED"):
         default_reason = "bg_removal_needs_retake" if bg_status == "NEEDS_RETAKE" else "bg_removal_failed"
         r_sp = await db.execute(
@@ -1072,6 +1516,7 @@ async def apply_bg_removal_worker_result(
         )
         updated_store = int(r_sp.rowcount or 0)
         await db.commit()
+        invalidate_store_products_cache()
 
     return {
         "accepted": True,
@@ -1371,6 +1816,7 @@ async def add_vendor_product(
     db.add(product)
     await db.commit()
     await db.refresh(product)
+    invalidate_store_products_cache(store.id)
 
     return VendorProductResponse(**serialize_vendor_store_product(product))
 
@@ -1458,6 +1904,7 @@ async def update_product_stock(
             p.review_reason = next_reason
 
     await db.commit()
+    invalidate_store_products_cache(p.store_id)
     vp_out = float(p.vendor_price if p.vendor_price is not None else p.price)
     raw_st = str(getattr(p, "approval_status", "approved") or "approved").strip().lower()
     norm_st = "pending_review" if raw_st in ("pending_review", "pending_approval") else ("rejected" if raw_st == "rejected" else "approved")
@@ -1637,6 +2084,7 @@ async def update_vendor_product(
 
     await db.commit()
     await db.refresh(p)
+    invalidate_store_products_cache(p.store_id)
     return VendorProductResponse(**serialize_vendor_store_product(p))
 
 
@@ -1665,10 +2113,12 @@ async def delete_vendor_product(
         p.stock_quantity = 0
         p.approval_status = "ARCHIVED"
         await db.commit()
+        invalidate_store_products_cache(st.id)
         return {"message": "Product archived safely because past orders reference it.", "archived": True, "deleted": False}
 
     await db.delete(p)
     await db.commit()
+    invalidate_store_products_cache(st.id)
     return {"message": "Product removed from store inventory.", "archived": False, "deleted": True}
 
 from pydantic import BaseModel

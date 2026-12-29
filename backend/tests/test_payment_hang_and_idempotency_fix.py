@@ -528,6 +528,8 @@ async def test_single_query_auth_revocation_and_suspension():
         create_access_token,
         get_current_user_payload,
         hash_token_for_revocation,
+        invalidate_revoked_tokens_cache,
+        invalidate_user_active_cache,
     )
     from app.models.base import RevokedToken
 
@@ -559,11 +561,12 @@ async def test_single_query_auth_revocation_and_suspension():
             )
         assert exc_inv.value.status_code == 401
 
-        # Persistently revoked token (simulating fresh worker with empty in-memory REVOKED_TOKENS) -> 401
+        # Persistently revoked token (simulating fresh worker / cache refresh window) -> 401
         rev_tok = create_access_token({"sub": u.id, "role": "customer", "phone": u.phone})
         db.add(RevokedToken(token_hash=hash_token_for_revocation(rev_tok), user_id=u.id))
         await db.commit()
         REVOKED_TOKENS.discard(rev_tok)
+        invalidate_revoked_tokens_cache()
         with pytest.raises(HTTPException) as exc_rev:
             await get_current_user_payload(
                 credentials=HTTPAuthorizationCredentials(scheme="Bearer", credentials=rev_tok),
@@ -572,14 +575,16 @@ async def test_single_query_auth_revocation_and_suspension():
         assert exc_rev.value.status_code == 401
         assert "revoked" in exc_rev.value.detail.lower()
 
-        # DB-suspended user -> 403 even with unrevoked valid JWT
+        # DB-suspended user -> 403 even with unrevoked valid JWT (after cache refresh)
         target_u = (await db.execute(select(User).where(User.id == u.id))).scalars().first()
         target_u.is_active = False
         await db.commit()
+        invalidate_user_active_cache(u.id)
         with pytest.raises(HTTPException) as exc_susp:
             await get_current_user_payload(credentials=creds, db=db)
         assert exc_susp.value.status_code == 403
         # Cleanup
         target_u.is_active = True
         await db.commit()
+        invalidate_user_active_cache(u.id)
 
