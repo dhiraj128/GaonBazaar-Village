@@ -1201,6 +1201,8 @@ async def create_order(
                     return winner_resp
         raise HTTPException(status_code=409, detail="Duplicate order submission detected")
     t_write_ms = (time.perf_counter() - t_write_start) * 1000.0
+    from app.api.v1.stores import invalidate_store_products_cache
+    invalidate_store_products_cache(order.store_id)
 
     # Notify vendor / dispatch ONLY once an order is confirmed (COD on placement; ONLINE upon verified capture)
     if order.payment_method == "COD":
@@ -1702,6 +1704,9 @@ async def cancel_order(
                 reference_id=order.id,
             )
         await db.commit()
+
+    from app.api.v1.stores import invalidate_store_products_cache
+    invalidate_store_products_cache(order.store_id)
 
     resp = {"message": "Order successfully cancelled within 120s window", "status": "CANCELLED"}
     if refund_result_status is not None:
@@ -3066,6 +3071,9 @@ async def vendor_order_action(
             reference_id=order.id,
         )
     await db.commit()
+    if act == "REJECT":
+        from app.api.v1.stores import invalidate_store_products_cache
+        invalidate_store_products_cache(order.store_id)
 
     try:
         await ws_manager.emit_order_update(order.id, order.status, {

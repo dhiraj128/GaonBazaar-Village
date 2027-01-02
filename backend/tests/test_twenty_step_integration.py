@@ -53,8 +53,11 @@ async def test_twenty_step_integrated_journey():
         assert catalog_res.status_code == 200
         cat_items = catalog_res.json()
         assert len(cat_items) >= 9
-        
-        selected_cat = cat_items[0]
+
+        atta_res = await client.get("/api/v1/catalog/global", params={"query": "Chakki Atta"})
+        assert atta_res.status_code == 200
+        atta_items = atta_res.json()
+        selected_cat = next((c for c in atta_items if c["id"] == "cat_atta"), atta_items[0] if atta_items else cat_items[0])
         prod_add = await client.post("/api/v1/vendor/products", headers=v_headers, json={
             "global_product_id": selected_cat["id"],
             "custom_name_en": "Premium Chakki Atta (Kisan Special)",

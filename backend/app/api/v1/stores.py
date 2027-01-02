@@ -1321,6 +1321,16 @@ async def get_global_catalog(
             sc = score_catalog_match(item, query)
             if sc > 0:
                 scored.append((sc, item.name_en.lower(), item))
+        if len(scored) < 5:
+            # Typo-tolerant fallback (e.g. "tumeric" -> "cat_turmeric") when strict SQL ilike misses.
+            seen_ids = {pair[2].id for pair in scored}
+            fallback_items = (await db.execute(select(GlobalCatalogItem).where(*filters))).scalars().all()
+            for item in fallback_items:
+                if item.id in seen_ids:
+                    continue
+                sc = score_catalog_match(item, query)
+                if sc > 0:
+                    scored.append((sc, item.name_en.lower(), item))
         scored.sort(key=lambda pair: (-pair[0], pair[1]))
         all_matched = [pair[2] for pair in scored]
         total_count = len(all_matched)

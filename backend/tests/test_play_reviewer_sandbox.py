@@ -252,11 +252,22 @@ async def test_complete_sandbox_isolation_and_demo_flows_across_all_apps(monkeyp
         ).json()
         assert set(s["id"] for s in rev_stores) == REVIEWER_STORE_IDS
 
-        # Verify >= 181 reviewer products across all 21 categories & 62 subcategories
+        # Verify >= 181 reviewer products across all 21 categories & 62 subcategories (paginating limit=30)
         all_rev_products = []
         for s in rev_stores:
-            s_prods = (await client.get(f"/api/v1/stores/{s['id']}/products", headers=hdrs["customer"])).json()
-            all_rev_products.extend(s_prods)
+            offset = 0
+            while True:
+                p_res = await client.get(
+                    f"/api/v1/stores/{s['id']}/products",
+                    params={"limit": 30, "offset": offset},
+                    headers=hdrs["customer"],
+                )
+                assert p_res.status_code == 200
+                page_prods = p_res.json()
+                all_rev_products.extend(page_prods)
+                if p_res.headers.get("X-Has-More") != "true" or not page_prods:
+                    break
+                offset += len(page_prods)
         assert len(all_rev_products) >= 181
         assert len({p["category"] for p in all_rev_products}) == 21
         assert len({(p["category"], p.get("subcategory")) for p in all_rev_products if p.get("subcategory")}) >= 62

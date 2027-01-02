@@ -3364,6 +3364,8 @@ async def god_mode_override_stock(
         if req.price_override is not None:
             prod.price = req.price_override
         await db.commit()
+        from app.api.v1.stores import invalidate_store_products_cache
+        invalidate_store_products_cache(order.store_id)
 
     audit = AuditLog(
         actor_id=_admin.get("sub") or "admin",

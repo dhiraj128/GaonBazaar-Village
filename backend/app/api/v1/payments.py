@@ -2330,6 +2330,9 @@ async def mark_razorpay_payment_failed(
             final_status = "CANCELLED"
 
     await db.commit()
+    if final_status == "CANCELLED":
+        from app.api.v1.stores import invalidate_store_products_cache
+        invalidate_store_products_cache(order.store_id)
     return {
         "order_id": final_order_id,
         "payment_status": next_payment_status,
@@ -2563,6 +2566,9 @@ async def simulate_reviewer_demo_payment(
         reference_id=order.id,
     )
     await db.commit()
+    if outcome == "CANCELLED":
+        from app.api.v1.stores import invalidate_store_products_cache
+        invalidate_store_products_cache(order.store_id)
     return {
         "status": outcome,
         "payment_status": "FAILED",

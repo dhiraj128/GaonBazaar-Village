@@ -1276,6 +1276,8 @@ async def runner_action_return(
         )
     )
     await db.commit()
+    from app.api.v1.stores import invalidate_store_products_cache
+    invalidate_store_products_cache(rr.store_id)
 
     # After physical return pickup for an approved online refund order, auto-initiate Razorpay refund
     if act == "PICKUP_COMPLETE" and rr.request_type == "REFUND" and rr.admin_status == "APPROVED" and not rr.refund_id and order and order.payment_method == "ONLINE":
