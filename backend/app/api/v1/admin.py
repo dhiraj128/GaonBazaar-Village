@@ -1763,7 +1763,7 @@ async def approve_kyc_application(
     applicant_id: str,
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin),
-    verify_payout: bool = Query(False),
+    verify_payout: bool = Query(True),
     verify_gst: bool = Query(False),
     remarks: Optional[str] = Query(None),
 ):
@@ -1808,17 +1808,28 @@ async def approve_kyc_application(
             raw_data["admin_reviewed_by"] = actor_id
             owner_chk.aadhaar_data = raw_data
 
-        if verify_payout is True and owner_chk is not None:
-            owner_chk.payout_account_verified = True
+        from app.services.payout_service import summarize_partner_payout
+
+        pa = None
+        if owner_chk is not None:
             pa = (
                 await db.execute(
                     select(PayoutAccount).where(PayoutAccount.user_id == st.owner_id, PayoutAccount.is_active == True)
                 )
             ).scalars().first()
+        payout_summary = summarize_partner_payout(
+            pa,
+            getattr(st, "upi_id", None),
+            getattr(st, "bank_account_info", None),
+            payout_account_verified=bool(getattr(owner_chk, "payout_account_verified", False)) if owner_chk else False,
+        )
+        if verify_payout is True and owner_chk is not None and payout_summary["has_payout_account"]:
+            owner_chk.payout_account_verified = True
             if pa is not None:
                 pa.verification_status = "VERIFIED"
                 if not pa.verified_beneficiary_name:
                     pa.verified_beneficiary_name = pa.account_holder_name or st.owner_name
+            payout_summary["payout_verification_status"] = "VERIFIED"
         if verify_gst is True and (getattr(st, "gst_number", None) or "").strip():
             st.gst_verification_status = "VERIFIED"
 
@@ -1860,6 +1871,8 @@ async def approve_kyc_application(
             "is_approved": True,
             "approval_status": "APPROVED",
             "kyc_status": new_kyc,
+            "is_payout_verified": bool(owner_chk.payout_account_verified) if owner_chk is not None else False,
+            "payout_verification_status": payout_summary["payout_verification_status"],
         }
 
     elif app_type == "runner":
@@ -1892,6 +1905,29 @@ async def approve_kyc_application(
             raw_data["admin_reviewed_at"] = now_iso
             raw_data["admin_reviewed_by"] = actor_id
             r_user_chk.aadhaar_data = raw_data
+
+        from app.services.payout_service import summarize_partner_payout
+
+        r_pa = None
+        if r_user_chk is not None:
+            r_pa = (
+                await db.execute(
+                    select(PayoutAccount).where(PayoutAccount.user_id == rn.user_id, PayoutAccount.is_active == True)
+                )
+            ).scalars().first()
+        r_payout_summary = summarize_partner_payout(
+            r_pa,
+            getattr(rn, "upi_id", None),
+            getattr(rn, "bank_account_info", None),
+            payout_account_verified=bool(getattr(r_user_chk, "payout_account_verified", False)) if r_user_chk else False,
+        )
+        if verify_payout is True and r_user_chk is not None and r_payout_summary["has_payout_account"]:
+            r_user_chk.payout_account_verified = True
+            if r_pa is not None:
+                r_pa.verification_status = "VERIFIED"
+                if not r_pa.verified_beneficiary_name:
+                    r_pa.verified_beneficiary_name = r_pa.account_holder_name or rn.full_name
+            r_payout_summary["payout_verification_status"] = "VERIFIED"
 
         details_txt = (
             f"Approved runner {rn.full_name} ({rn.id}) [{prev_approval} -> APPROVED] by {actor_name} ({actor_role})"
@@ -1930,6 +1966,8 @@ async def approve_kyc_application(
             "is_approved": True,
             "approval_status": "APPROVED",
             "kyc_status": new_kyc,
+            "is_payout_verified": bool(r_user_chk.payout_account_verified) if r_user_chk is not None else False,
+            "payout_verification_status": r_payout_summary["payout_verification_status"],
         }
     else:
         raise HTTPException(status_code=400, detail="Invalid applicant_type. Must be 'vendor' or 'runner'")
@@ -2815,7 +2853,7 @@ async def update_store_review_lock(
 
 @router.post("/vendors/{store_id}/approve")
 async def approve_vendor_legacy(store_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
-    return await approve_kyc_application("vendor", store_id, db=db, _admin=_admin, verify_payout=False, verify_gst=False, remarks=None)
+    return await approve_kyc_application("vendor", store_id, db=db, _admin=_admin, verify_payout=True, verify_gst=False, remarks=None)
 
 @router.post("/vendors/{store_id}/reject")
 async def reject_vendor_legacy(store_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
@@ -2868,7 +2906,7 @@ async def get_pending_runners(
 
 @router.post("/runners/{runner_id}/approve")
 async def approve_runner_legacy(runner_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
-    return await approve_kyc_application("runner", runner_id, db=db, _admin=_admin, verify_payout=False, verify_gst=False, remarks=None)
+    return await approve_kyc_application("runner", runner_id, db=db, _admin=_admin, verify_payout=True, verify_gst=False, remarks=None)
 
 @router.post("/runners/{runner_id}/reject")
 async def reject_runner_legacy(runner_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):

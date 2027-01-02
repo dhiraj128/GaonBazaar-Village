@@ -1,9 +1,11 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from sqlalchemy.future import select
+
 from app.db.session import AsyncSessionLocal
 from app.main import app
-from app.models.base import Runner, Store, User
+from app.models.base import PayoutAccount, Runner, Store, User
 from tests.conftest import issue_and_verify_test_token
 
 
@@ -207,3 +209,109 @@ async def test_kyc_status_tabs_transitions_and_immutable_history():
         assert sbs["api_verified"]["aadhaar_liveness"]["digital_signature_verified"] is False
         assert sbs["api_verified"]["aadhaar_liveness"]["aadhaar_uidai_status"] == "MANUAL_KYC_ADMIN_VERIFIED"
         assert len(sbs["verification_history"]) == 3
+
+
+@pytest.mark.asyncio
+async def test_admin_approval_verifies_vendor_and_runner_payout_upi():
+    """Approving a vendor or runner with submitted UPI/bank payout also marks payout VERIFIED."""
+    async with AsyncSessionLocal() as db:
+        v_user = User(
+            id="u_pay_appr_v",
+            phone="9200001091",
+            name="Vendor PayAppr",
+            role="vendor",
+            is_active=True,
+            is_pilot=False,
+            kyc_status="aadhaar_qr_verified",
+            payout_account_verified=False,
+        )
+        r_user = User(
+            id="u_pay_appr_r",
+            phone="9200001092",
+            name="Runner PayAppr",
+            role="runner",
+            is_active=True,
+            is_pilot=False,
+            kyc_status="aadhaar_qr_verified",
+            payout_account_verified=False,
+        )
+        db.add_all([v_user, r_user])
+        await db.flush()
+        db.add(
+            Store(
+                id="st_pay_appr_v",
+                owner_id=v_user.id,
+                shop_name="PayAppr Kirana",
+                owner_name="Vendor PayAppr",
+                category="Grocery",
+                latitude=26.27,
+                longitude=85.39,
+                village="Minapur",
+                is_approved=False,
+                onboarding_submitted=True,
+                upi_id="vendorpay@upi",
+            )
+        )
+        db.add(
+            Runner(
+                id="rn_pay_appr_r",
+                user_id=r_user.id,
+                full_name="Runner PayAppr",
+                vehicle_type="Motorcycle",
+                is_approved=False,
+                onboarding_submitted=True,
+                upi_id="runnerpay@upi",
+            )
+        )
+        db.add(
+            PayoutAccount(
+                id="pa_pay_appr_v",
+                user_id=v_user.id,
+                role="vendor",
+                payout_method="upi",
+                account_holder_name="Vendor PayAppr",
+                upi_id="vendorpay@upi",
+                verification_status="PENDING_VERIFICATION",
+                is_active=True,
+            )
+        )
+        db.add(
+            PayoutAccount(
+                id="pa_pay_appr_r",
+                user_id=r_user.id,
+                role="runner",
+                payout_method="upi",
+                account_holder_name="Runner PayAppr",
+                upi_id="runnerpay@upi",
+                verification_status="PENDING_VERIFICATION",
+                is_active=True,
+            )
+        )
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        adm = await issue_and_verify_test_token(client, "9800000099", "admin")
+
+        # Vendor approval auto-verifies active UPI payout
+        av = await client.post("/api/v1/admin/kyc/vendor/st_pay_appr_v/approve", headers=adm)
+        assert av.status_code == 200
+        assert av.json()["is_payout_verified"] is True
+        assert av.json()["payout_verification_status"] == "VERIFIED"
+
+        # Legacy runner approval endpoint also auto-verifies active UPI payout
+        ar = await client.post("/api/v1/admin/runners/rn_pay_appr_r/approve", headers=adm)
+        assert ar.status_code == 200
+        assert ar.json()["is_payout_verified"] is True
+        assert ar.json()["payout_verification_status"] == "VERIFIED"
+
+    async with AsyncSessionLocal() as db:
+        vu = (await db.execute(select(User).where(User.id == "u_pay_appr_v"))).scalars().first()
+        ru = (await db.execute(select(User).where(User.id == "u_pay_appr_r"))).scalars().first()
+        vpa = (await db.execute(select(PayoutAccount).where(PayoutAccount.id == "pa_pay_appr_v"))).scalars().first()
+        rpa = (await db.execute(select(PayoutAccount).where(PayoutAccount.id == "pa_pay_appr_r"))).scalars().first()
+        assert vu.payout_account_verified is True
+        assert ru.payout_account_verified is True
+        assert vpa.verification_status == "VERIFIED"
+        assert vpa.verified_beneficiary_name == "Vendor PayAppr"
+        assert rpa.verification_status == "VERIFIED"
+        assert rpa.verified_beneficiary_name == "Runner PayAppr"
